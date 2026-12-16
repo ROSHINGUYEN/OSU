@@ -808,12 +808,6 @@ class OsuGameplayApp:
 
         is_live_backend = not getattr(getattr(self, "controller", None), "backend", None).__class__.__name__.startswith("Mock") and "PYTEST_CURRENT_TEST" not in os.environ
         if is_live_backend:
-            # Bring osu! game window to foreground focus so SendInput targets the game
-            try:
-                osu_capture.focus_osu_window()
-            except Exception as e:
-                logger.debug(f"Could not focus osu! window on start: {e}")
-
             # Ensure Live2D bridge worker is active
             try:
                 osu_vts_bridge.start()
@@ -987,6 +981,28 @@ class OsuGameplayApp:
             self.load_beatmap_file(beatmap_path)
         return self.start(session_id=session_id, mode_override=mode_override, run_background_thread=run_background_thread)
 
+    def _input_suspended_by_focus(self) -> bool:
+        """Discard old plans and never reactivate the game on the user's behalf."""
+        backend = self.controller.backend
+        is_foreground = getattr(backend, "is_target_foreground", None)
+        if not callable(is_foreground):
+            return False  # No OS input target in offline/mock backends.
+        if not is_foreground():
+            self.queue.clear()
+            if not getattr(self, "_input_focus_suspended", False):
+                self._input_focus_suspended = True
+                self.planner.reset()
+                self.controller.emergency_release_all()
+            return True
+        if getattr(self, "_input_focus_suspended", False) or backend.has_pending_release:
+            # Only owned releases can be sent, and only to the original game window.
+            self.controller.emergency_release_all()
+            self.queue.clear()
+            self.planner.reset()
+            self._input_focus_suspended = backend.has_pending_release
+            return True  # Never dispatch a plan carried across the interruption.
+        return False
+
     def step(self, simulated_time_ms: Optional[float] = None) -> Dict[str, Any]:
         """
         Execute one iteration of the real-time gameplay loop:
@@ -1000,6 +1016,12 @@ class OsuGameplayApp:
         now_ns = clock.now_ns()
         now_sec = time.time()
         lazer_is_playing = False
+
+        # Passive foreground gate before capture, planning or dispatch on a live step.
+        if simulated_time_ms is None and self._input_suspended_by_focus():
+            if "PYTEST_CURRENT_TEST" not in os.environ:
+                time.sleep(0.02)
+            return {}
 
         # Active Game Window Watchdog: ultra-fast HWND validation using IsWindow (<0.001ms), only scan every 1.5s
         is_live_backend = not self.controller.backend.__class__.__name__.startswith("Mock")
@@ -1034,23 +1056,20 @@ class OsuGameplayApp:
                         self._session_reset("window-disconnected", reset_metrics=False)
                     if getattr(self, "_was_window_connected", True):
                         self._was_window_connected = False
-                        logger.info("Cửa sổ osu! đang đóng hoặc mất kết nối -> Chuyển sang chế độ chờ tự động kết nối & focus lại khi mở game.")
+                        logger.info("Cửa sổ osu! đang đóng hoặc mất kết nối -> Chờ người dùng quay lại game.")
                     time.sleep(0.20)
                     return {}
             else:
                 self._last_missing_game_time = 0.0
-                # Tự động kết nối lại Tosu & Focus thẳng vào cửa sổ game osu! ngay khi phát hiện cửa sổ vừa mở/kết nối lại!
+                # Restore internal state only; never restore or focus the game window.
                 if not getattr(self, "_was_window_connected", True):
                     self._was_window_connected = True
                     if not tosu_client.is_connected:
                         tosu_client.start(auto_launch=True)
-                    osu_capture.focus_osu_window()
-                    if hasattr(self.controller, "backend"):
-                        self.controller.backend._was_osu_active = False
                     self._last_region_sync_time = 0.0
                     if self._timeline is None:
                         self._try_auto_discover_beatmap()
-                    logger.info(f"Đã tự động kết nối lại & focus màn hình game osu! (HWND {osu_hwnd}).")
+                    logger.info(f"Đã phát hiện lại cửa sổ osu! (HWND {osu_hwnd}).")
 
                 # Song Title change detection (auto-reset session anchors when restarting or picking new song)
                 try:
@@ -1246,24 +1265,10 @@ class OsuGameplayApp:
                 # Sleep briefly to free CPU cycles for Live2D and Discord during song selection
                 time.sleep(0.005)
                 return {}
-            else:
-                if not was_active:
-                    self._reported_fail = False
-                    self._reported_pass = False
-                    self._last_step_miss_count = 0
-                    if is_live_backend and simulated_time_ms is None:
-                        osu_capture.focus_osu_window()
-                        if hasattr(self.controller, "backend"):
-                            self.controller.backend._was_osu_active = False
-                elif is_live_backend and simulated_time_ms is None:
-                    # Đang trong màn chơi thực tế: nếu cửa sổ osu! bị mất focus ngoài ý muốn (popup/notification), tự động focus lại
-                    now_f = time.time()
-                    human_until = getattr(getattr(self.controller, "backend", None), "_human_override_until_s", 0.0)
-                    if now_f >= human_until and (now_f - getattr(self, "_last_gameplay_refocus_s", 0.0)) > 0.45:
-                        cur_hwnd = getattr(self, "_cached_osu_hwnd", None)
-                        if cur_hwnd and ctypes.windll.user32.GetForegroundWindow() != cur_hwnd:
-                            self._last_gameplay_refocus_s = now_f
-                            osu_capture.focus_osu_window()
+            if not was_active:
+                self._reported_fail = False
+                self._reported_pass = False
+                self._last_step_miss_count = 0
 
             # Sync active beatmap directly from Tosu memory server (supports both ranked and unranked ID=0)
             valid_tosu_bm = bool(
@@ -1532,6 +1537,8 @@ class OsuGameplayApp:
             )
             dispatched_keys_in_tick = set()
             while True:
+                if simulated_time_ms is None and self._input_suspended_by_focus():
+                    break
                 due_action = self.queue.pop_due(effective_now_ns)
                 if due_action is None:
                     break

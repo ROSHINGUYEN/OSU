@@ -5,7 +5,7 @@ Defines standard .osu data structures and mode-specific hit objects.
 
 from dataclasses import dataclass, field
 from enum import IntFlag, Enum
-from typing import Any, Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 from src.gameplay.osu.core.state_store import GameMode
 
@@ -209,9 +209,8 @@ class BeatmapData:
 
     @property
     def end_time_ms(self) -> float:
-        if not self.hit_objects:
-            return 0.0
-        last = self.hit_objects[-1]
-        if isinstance(last, (Slider, Spinner)):
-            return getattr(last, "end_time_ms", last.time_ms)
-        return last.time_ms
+        """Include overlapping tails. For repeated queries use HitObjectTimeline."""
+        return max(
+            (max(obj.time_ms, getattr(obj, "end_time_ms", obj.time_ms)) for obj in self.hit_objects),
+            default=0.0,
+        )

@@ -6,7 +6,6 @@ Can be run standalone or spawned in background thread by Shiori runtime.
 import threading
 import uvicorn
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 
 from src.gameplay.osu.api.routes import router as osu_router
 
@@ -16,14 +15,7 @@ app = FastAPI(
     version="1.0.0",
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
+# The local dashboard and its API share one origin.
 app.include_router(osu_router)
 
 _server_thread = None
