@@ -20,6 +20,16 @@ class HitObjectTimeline:
         self._objects: List[HitObject] = sorted(hit_objects, key=lambda o: o.time_ms)
         self._timestamps: List[float] = [o.time_ms for o in self._objects]
 
+        # Prefix maxima let a seek find earlier, still-active objects even when
+        # an overlapping short object has already ended.
+        self._spans = [obj for obj in self._objects if isinstance(obj, (Slider, Spinner))]
+        self._span_starts = [obj.time_ms for obj in self._spans]
+        self._latest_ends: List[float] = []
+        latest_end = float("-inf")
+        for obj in self._spans:
+            latest_end = max(latest_end, obj.end_time_ms)
+            self._latest_ends.append(latest_end)
+
     @property
     def total_objects(self) -> int:
         return len(self._objects)
@@ -36,10 +46,9 @@ class HitObjectTimeline:
     def end_time_ms(self) -> float:
         if not self._objects:
             return 0.0
-        last = self._objects[-1]
-        if isinstance(last, (Slider, Spinner)):
-            return getattr(last, "end_time_ms", last.time_ms)
-        return last.time_ms
+        if self._latest_ends:
+            return max(self._timestamps[-1], self._latest_ends[-1])
+        return self._timestamps[-1]
 
     @property
     def duration_ms(self) -> float:
@@ -68,22 +77,11 @@ class HitObjectTimeline:
         return None
 
     def get_active_sliders_or_holds(self, current_time_ms: float) -> List[HitObject]:
-        """
-        Get all sliders, spinners, or mania hold notes currently active
-        at current_time_ms (start_time <= current_time <= end_time).
-        """
-        if not self._objects:
-            return []
-
-        active: List[HitObject] = []
-        # Lookback up to 10 seconds before current_time to check long sliders/holds
-        lookback_ms = current_time_ms - 10000.0
-        idx_start = bisect.bisect_left(self._timestamps, lookback_ms)
-        idx_end = bisect.bisect_right(self._timestamps, current_time_ms)
-
-        for obj in self._objects[idx_start:idx_end]:
-            if isinstance(obj, (Slider, Spinner)):
-                if obj.time_ms <= current_time_ms <= obj.end_time_ms:
-                    active.append(obj)
-
-        return active
+        """Return sliders and spinners active at this time, including both endpoints."""
+        first = bisect.bisect_left(self._latest_ends, current_time_ms)
+        stop = bisect.bisect_right(self._span_starts, current_time_ms)
+        return [
+            self._spans[i]
+            for i in range(first, stop)
+            if self._spans[i].end_time_ms >= current_time_ms
+        ]

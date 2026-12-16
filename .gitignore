@@ -34,6 +34,12 @@ ENV/
 .coverage
 htmlcov/
 *.log
+.ruff_cache/
+.env
+data/*.json
+data/*.jsonl
+data/osu_telemetry/
+data/osu_debug*/
 
 # Heavy Binaries (GitHub limit is 100MB, tosu.exe is ~105MB)
 tosu/tosu.exe
