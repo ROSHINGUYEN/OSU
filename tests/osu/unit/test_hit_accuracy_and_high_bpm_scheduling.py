@@ -6,7 +6,6 @@ Slider Tracking Protection, and Closed-Loop Feedback Verification.
 
 import math
 import pytest
-from typing import List, Tuple
 
 from src.gameplay.osu.beatmap.models import (
     CurveType,
@@ -16,7 +15,7 @@ from src.gameplay.osu.beatmap.models import (
 )
 from src.gameplay.osu.brains.standard_brain import StandardBrain
 from src.gameplay.osu.core.clock import clock
-from src.gameplay.osu.core.state_store import GameMode, state_store
+from src.gameplay.osu.core.state_store import GameMode
 from src.gameplay.osu.input.action_model import (
     ActionIntent,
     ActionType,
@@ -27,11 +26,9 @@ from src.gameplay.osu.input.backends.mock_backend import MockInputBackend
 from src.gameplay.osu.input.controller import CentralInputController
 from src.gameplay.osu.input.queue import CentralInputQueue
 from src.gameplay.osu.perception.preprocessor import PlayfieldPreprocessor
-from src.gameplay.osu.planning.planner import RollingHorizonPlanner
 from src.gameplay.osu.timing.calibration import AdaptiveTimingCalibrator
 from src.gameplay.osu.timing.hit_windows import HitWindowModel
-from src.gameplay.osu.world.object_lifecycle import ObjectLifecycleState, WorldObject
-from src.gameplay.osu.world.world_state import WorldStateManager
+from src.gameplay.osu.world.object_lifecycle import WorldObject
 
 
 @pytest.fixture

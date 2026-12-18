@@ -5,10 +5,9 @@ slider path following, spinner rotation, and slider preservation.
 """
 
 import math
-import hashlib
 from typing import Dict, List, Optional, Tuple
 
-from src.gameplay.osu.beatmap.models import HitCircle, HitObject, Slider, Spinner
+from src.gameplay.osu.beatmap.models import Slider, Spinner
 from src.gameplay.osu.brains.base import BaseGameplayBrain
 from src.gameplay.osu.core.clock import clock
 from src.gameplay.osu.core.gpu_engine import gpu_engine
@@ -492,6 +491,7 @@ class StandardBrain(BaseGameplayBrain):
                         priority=3,
                         metadata={
                             "is_slider": True,
+                            "requires_hit_position": allow_mouse,
                             "duration_ms": duration_ms,
                             "repeat_count": repeat_count,
                         },
@@ -695,7 +695,7 @@ class StandardBrain(BaseGameplayBrain):
                         created_at_ns=clock.now_ns(),
                         target_time_ms=target_t_ms,
                         priority=3,
-                        metadata={"tap_hold_ms": tap_hold},
+                        metadata={"tap_hold_ms": tap_hold, "requires_hit_position": allow_mouse},
                     )
                 )
 

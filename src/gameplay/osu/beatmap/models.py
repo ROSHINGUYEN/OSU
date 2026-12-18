@@ -5,7 +5,7 @@ Defines standard .osu data structures and mode-specific hit objects.
 
 from dataclasses import dataclass, field
 from enum import IntFlag, Enum
-from typing import Any, Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 from src.gameplay.osu.core.state_store import GameMode
 

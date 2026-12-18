@@ -5,10 +5,10 @@ Unit Tests for Phase 3: Vision Detection, Object Tracking, Mode Detection, and R
 import numpy as np
 import pytest
 
-from src.gameplay.osu.beatmap.models import HitCircle, Slider
+from src.gameplay.osu.beatmap.models import HitCircle
 from src.gameplay.osu.beatmap.timeline import HitObjectTimeline
 from src.gameplay.osu.core.clock import clock
-from src.gameplay.osu.core.state_store import GameMode, ModeDetectionStatus, state_store
+from src.gameplay.osu.core.state_store import GameMode, ModeDetectionStatus
 from src.gameplay.osu.perception import (
     DetectedObject,
     ModeDetectionService,

@@ -1,10 +1,8 @@
 import time
 import numpy as np
 import cv2
-import pytest
 from src.gameplay.osu.app import OsuGameplayApp
 from src.gameplay.osu.input.backends.mock_backend import MockInputBackend
-from src.gameplay.osu.perception.capture import MockCaptureBackend
 from src.gameplay.osu.perception.detector import VisionDetector
 from src.gameplay.osu.perception.preprocessor import PlayfieldBounds
 

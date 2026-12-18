@@ -8,13 +8,12 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from typing import Any, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import numpy as np
 
 from src.gameplay.osu.core.clock import clock
 from src.gameplay.osu.core.data_channels import frame_channel
-from src.gameplay.osu.core.event_bus import Event, event_bus
 
 logger = logging.getLogger("Shiori.Osu.Capture")
 
@@ -551,7 +550,6 @@ class Win32GDICaptureBackend(BaseCaptureBackend):
 
     def stop(self) -> None:
         try:
-            import ctypes
             if self._hdc_mem and self._old_bm:
                 self._gdi32.SelectObject(self._hdc_mem, self._old_bm)
             if self._hbm:

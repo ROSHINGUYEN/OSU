@@ -7,7 +7,6 @@ Unit tests for Shiori Precision Upgrades:
 """
 
 import numpy as np
-import pytest
 from src.gameplay.osu.perception.preprocessor import PlayfieldPreprocessor
 from src.gameplay.osu.timing.calibration import AdaptiveTimingCalibrator
 from src.gameplay.osu.evaluation.game_memory import OsuGameMemory

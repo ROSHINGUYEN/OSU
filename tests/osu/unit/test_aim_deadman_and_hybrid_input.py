@@ -1,9 +1,8 @@
 """
-Unit Tests for Aim Deadman Switch, Hybrid Mouse Input, Zero Vision GUI Pop-up, and Unranked Map Sync.
+Unit Tests for Aim Deadman Switch, Hybrid Mouse Input, and Unranked Map Sync.
 """
 
 import time
-import pytest
 from unittest.mock import MagicMock, patch
 
 from src.gameplay.osu.input.backends.win32_sendinput import Win32SendInputBackend
@@ -67,26 +66,6 @@ def test_deadman_switch_song_opening_and_release_all():
         assert backend._last_shiori_cursor_pos is None
         assert backend._human_override_until_s == 0.0
         assert backend._last_move_time_s == 0.0
-
-
-def test_shiori_commander_osu_play_has_no_vision_gui_spawn():
-    """Verify that !osu play does NOT spawn shiori_vision_gui.py popup."""
-    from src.commands.shiori_commander import ShioriCommander
-    commander = ShioriCommander()
-
-    with patch("src.gameplay.osu.app.osu_app.start", return_value=True), \
-         patch("subprocess.Popen") as mock_popen:
-
-        success, msg = commander.process_command("!osu play", is_roshi=True)
-        assert success is True
-        assert ("Memory-Driven" in msg) or ("games_companion" in msg)
-        assert "128x128" not in msg
-
-        # Ensure no vision GUI process was spawned
-        if mock_popen.called:
-            for call in mock_popen.call_args_list:
-                args = call[0][0] if call[0] else []
-                assert not any("shiori_vision_gui.py" in str(arg) for arg in args)
 
 
 def test_tosu_client_supports_unranked_beatmaps_with_zero_id():

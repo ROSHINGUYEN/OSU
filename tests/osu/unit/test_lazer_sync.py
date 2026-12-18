@@ -142,7 +142,6 @@ def test_lazer_resume_adjusts_timeline_anchor():
 
 def test_pause_does_not_trigger_song_completed_nor_flush_queue():
     """Verify that pausing does NOT falsely complete the match or wipe future queued actions."""
-    from unittest.mock import MagicMock
     from src.gameplay.osu.input.action_model import ActionIntent, ActionType
     from src.gameplay.osu.integrations.tosu_client import tosu_client
     from src.gameplay.osu.evaluation.feedback import FeedbackEvaluator

@@ -3,7 +3,6 @@ Unit tests for ppy/osu Engine Bridge & Algorithms.
 Validates hit window calculations, playfield geometry, and key mappings against ppy/osu source.
 """
 
-import pytest
 from src.gameplay.osu.integrations.ppy_engine import (
     calculate_taiko_hit_windows,
     compute_taiko_target_center_x,

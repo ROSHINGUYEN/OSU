@@ -15,7 +15,7 @@ from src.gameplay.osu.input.queue import CentralInputQueue, input_queue
 from src.gameplay.osu.perception.preprocessor import PlayfieldPreprocessor
 from src.gameplay.osu.planning.utility import UtilityEvaluator
 from src.gameplay.osu.planning.validator import ActionValidator, action_validator
-from src.gameplay.osu.world.object_lifecycle import ObjectLifecycleState, WorldObject
+from src.gameplay.osu.world.object_lifecycle import ObjectLifecycleState
 from src.gameplay.osu.world.world_state import (
     WorldStateManager,
     world_state_manager,

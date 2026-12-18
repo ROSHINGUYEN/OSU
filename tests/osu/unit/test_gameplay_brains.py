@@ -5,7 +5,7 @@ Covers Standard Aiming, Sliders, Spinners, Minimum-Jerk Motion, and Z/X Key Alte
 
 import pytest
 
-from src.gameplay.osu.beatmap.models import HitCircle, Slider, Spinner
+from src.gameplay.osu.beatmap.models import HitCircle
 from src.gameplay.osu.brains import StandardBrain
 from src.gameplay.osu.core.clock import clock
 from src.gameplay.osu.input.action_model import ActionType

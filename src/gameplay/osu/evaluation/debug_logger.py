@@ -8,8 +8,9 @@ import logging
 import os
 import threading
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 import numpy as np
+from src.gameplay.osu.core.paths import resolve_data_path
 
 logger = logging.getLogger("Shiori.Osu.DebugLogger")
 
@@ -17,8 +18,8 @@ logger = logging.getLogger("Shiori.Osu.DebugLogger")
 class VisualDebugLogger:
     """Handles visual inspection, debug frame generation, and forensics logging."""
 
-    def __init__(self, output_dir: str = "data/osu_debug", enable_disk_saving: bool = False):
-        self.output_dir = output_dir
+    def __init__(self, output_dir: Optional[str] = None, enable_disk_saving: bool = False):
+        self.output_dir = str(resolve_data_path("osu_debug")) if output_dir is None else output_dir
         self.enable_disk_saving = enable_disk_saving
         if self.enable_disk_saving:
             os.makedirs(self.output_dir, exist_ok=True)

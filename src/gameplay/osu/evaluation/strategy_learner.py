@@ -5,7 +5,7 @@ Performs contextual optimization based on beatmap archetypes and skill memory,
 and supports offline replay evaluation of candidate parameters against recorded sessions.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 import math
 
 

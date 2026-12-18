@@ -3,9 +3,8 @@ Beatmap Loader and Discovery Service.
 Finds, loads, and syncs .osu beatmaps with the CentralStateStore.
 """
 
-import os
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Tuple
 
 from src.gameplay.osu.beatmap.cache import beatmap_cache
 from src.gameplay.osu.beatmap.models import BeatmapData

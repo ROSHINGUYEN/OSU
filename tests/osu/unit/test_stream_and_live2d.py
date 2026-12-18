@@ -1,11 +1,9 @@
 """
-Unit Tests for Stream Note Handling & Live2D Expression Activation in osu! Standard
+Unit Tests for Stream Note Handling and Internal Emotion Events in osu! Standard
 """
 
 import cv2
 import numpy as np
-import pytest
-from unittest.mock import MagicMock, patch
 
 from src.gameplay.osu.app import OsuGameplayApp
 from src.gameplay.osu.core.clock import clock
@@ -13,7 +11,7 @@ from src.gameplay.osu.core.data_channels import frame_channel
 from src.gameplay.osu.core.state_store import GameMode, ModeDetectionStatus, ModeState, state_store
 from src.gameplay.osu.perception.preprocessor import PlayfieldBounds
 from src.gameplay.osu.perception.detector import VisionDetector
-from tests.osu.unit.test_capture_and_key_timing import MockInputBackend
+from src.gameplay.osu.input.backends.mock_backend import MockInputBackend
 
 
 def test_standard_vision_detector_hit_circles():
@@ -34,8 +32,8 @@ def test_standard_vision_detector_hit_circles():
     assert all(d.obj_type == "circle" for d in detected)
 
 
-def test_optical_combo_milestone_triggers_live2d_expression():
-    """Verify gameplay updates combo and triggers Live2D happy/excited emotion at milestone 10."""
+def test_optical_combo_milestone_emits_internal_emotion_event():
+    """Gameplay retains combo/accuracy and emits an internal happy event at combo 10."""
     frame_channel.clear()
     state_store.mutate_domain(
         "mode",
@@ -72,8 +70,8 @@ def test_optical_combo_milestone_triggers_live2d_expression():
         app.stop()
 
 
-def test_optical_combo_break_triggers_surprised_emotion():
-    """Verify combo break after combo >= 15 triggers surprised emotion."""
+def test_optical_combo_break_emits_internal_emotion_event():
+    """A combo break after combo >= 15 emits an internal surprised event."""
     frame_channel.clear()
     state_store.mutate_domain(
         "mode",

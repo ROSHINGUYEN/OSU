@@ -4,7 +4,6 @@ Prevents catastrophic cascading misses by gracefully dropping unreachable object
 """
 
 import math
-from typing import Optional
 
 
 class RiskModel:

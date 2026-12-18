@@ -2,7 +2,6 @@
 Unit Tests for Phase 6: Rolling-Horizon Planner, Utility Evaluator, Risk Model, and Action Validator.
 """
 
-import pytest
 
 from src.gameplay.osu.beatmap.models import HitCircle
 from src.gameplay.osu.core.clock import clock
@@ -104,7 +103,7 @@ def test_rolling_horizon_planner_cycle():
 
 def test_rolling_horizon_planner_standard_mode_full_sequence_commit():
     """Verify that when a HitCircle or Slider enters commitment, ALL actions in its trajectory are committed."""
-    from src.gameplay.osu.beatmap.models import HitCircle, Slider
+    from src.gameplay.osu.beatmap.models import HitCircle
     from src.gameplay.osu.perception.preprocessor import PlayfieldPreprocessor
 
     queue = CentralInputQueue()

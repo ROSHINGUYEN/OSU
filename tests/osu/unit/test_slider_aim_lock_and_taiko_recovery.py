@@ -9,20 +9,15 @@ Verifies:
 5. Taiko tolerance_ns >= 150ms prevents premature stale drops on micro-delays.
 """
 
-from unittest.mock import MagicMock, patch
-import pytest
 
 from src.gameplay.osu.app import OsuGameplayApp
-from src.gameplay.osu.beatmap.models import BeatmapData, HitCircle, Slider
-from src.gameplay.osu.beatmap.timeline import HitObjectTimeline
+from src.gameplay.osu.beatmap.models import HitCircle, Slider
 from src.gameplay.osu.brains.standard_brain import StandardBrain
 from src.gameplay.osu.core.clock import clock
-from src.gameplay.osu.core.state_store import GameMode, state_store
 from src.gameplay.osu.input.action_model import ActionType
 from src.gameplay.osu.input.backends.mock_backend import MockInputBackend
 from src.gameplay.osu.integrations.tosu_client import tosu_client
-from src.gameplay.osu.perception.mode_detector import mode_detection_service
-from src.gameplay.osu.perception.preprocessor import PlayfieldBounds, PlayfieldPreprocessor
+from src.gameplay.osu.perception.preprocessor import PlayfieldPreprocessor
 from src.gameplay.osu.world.object_lifecycle import ObjectLifecycleState, WorldObject
 
 

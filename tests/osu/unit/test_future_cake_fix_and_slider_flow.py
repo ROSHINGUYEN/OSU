@@ -3,13 +3,10 @@ Unit tests verifying fixes for Future Cake [Extra] beatmap discovery,
 slider tail hold preservation, key alternation safety, and false positive fail alarms.
 """
 
-import pytest
-from unittest.mock import MagicMock, patch
-from pathlib import Path
 
 from src.gameplay.osu.beatmap.models import Slider, CurveType
 from src.gameplay.osu.brains.standard_brain import StandardBrain
-from src.gameplay.osu.world.object_lifecycle import WorldObject, ObjectLifecycleState
+from src.gameplay.osu.world.object_lifecycle import WorldObject
 from src.gameplay.osu.integrations.tosu_client import TosuClient
 from src.gameplay.osu.app import OsuGameplayApp
 from src.gameplay.osu.input.backends.mock_backend import MockInputBackend
@@ -87,7 +84,6 @@ def test_tosu_is_failed_avoids_false_positive():
 
 def test_beatmap_discovery_rejects_mania_map_for_standard():
     """Beatmap auto-discovery must reject Mode: 3 Mania maps and title mismatches."""
-    from src.gameplay.osu.input.backends.mock_backend import MockInputBackend
     from src.gameplay.osu.input.controller import CentralInputController
     app = OsuGameplayApp(controller=CentralInputController(backend=MockInputBackend()))
 

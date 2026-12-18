@@ -11,20 +11,14 @@ Verifies:
 8. Immunity against corrupt/dummy beatmap hit objects (0,0,0,0,0).
 """
 
-import http.client
 import json
 import os
-import tempfile
-from pathlib import Path
-from unittest.mock import MagicMock, mock_open, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from src.gameplay.osu.beatmap.loader import BeatmapLoader
-from src.gameplay.osu.beatmap.models import HitCircle, HitObjectFlag, Slider, Spinner
 from src.gameplay.osu.beatmap.parser import BeatmapParser
 from src.gameplay.osu.core.clock import clock
-from src.gameplay.osu.core.state_store import GameMode
 from src.gameplay.osu.integrations.tosu_client import TosuClient
 
 

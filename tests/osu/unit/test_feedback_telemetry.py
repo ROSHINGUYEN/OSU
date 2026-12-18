@@ -2,7 +2,6 @@
 Unit Tests for Phase 7: Gameplay Metrics, Feedback Evaluator, and Telemetry Logger.
 """
 
-import json
 import os
 import shutil
 import tempfile

@@ -2,15 +2,13 @@
 Unit Tests for Vision Failover, Hybrid Scheduling, and Standard Gameplay Accuracy
 """
 
-import time
 import numpy as np
 import cv2
-import pytest
 
 from src.gameplay.osu.app import OsuGameplayApp
 from src.gameplay.osu.core.clock import clock
 from src.gameplay.osu.core.data_channels import frame_channel
-from src.gameplay.osu.core.state_store import GameMode, state_store
+from src.gameplay.osu.core.state_store import GameMode
 from src.gameplay.osu.input.backends.mock_backend import MockInputBackend
 from src.gameplay.osu.input.controller import CentralInputController
 from src.gameplay.osu.integrations.discord_reporter import OsuDiscordReporter

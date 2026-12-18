@@ -9,11 +9,12 @@ difficulty anticipation, and companion reflection commentary) for future plays.
 import datetime
 import json
 import logging
-import math
 import os
 import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from src.gameplay.osu.core.paths import resolve_data_path
 
 logger = logging.getLogger("Shiori.Osu.Memory")
 
@@ -26,7 +27,6 @@ class OsuGameMemory:
             self._explicit_file: Optional[Path] = Path(memory_file_path)
         else:
             self._explicit_file = None
-        self._root_dir = Path(__file__).resolve().parent.parent.parent.parent.parent
         self._lock = threading.RLock()
         self._profiles_cache: Optional[Dict[str, Any]] = None
         self._profiles_cache_mtime: float = 0.0
@@ -39,9 +39,9 @@ class OsuGameMemory:
         if self._explicit_file:
             target = self._explicit_file
         elif "PYTEST_CURRENT_TEST" in os.environ or os.environ.get("OSU_TEST_ENV") == "1":
-            target = self._root_dir / "data" / "osu_test_memory.jsonl"
+            target = resolve_data_path("osu_test_memory.jsonl")
         else:
-            target = self._root_dir / "data" / "osu_gameplay_memory.jsonl"
+            target = resolve_data_path("osu_gameplay_memory.jsonl")
         target.parent.mkdir(parents=True, exist_ok=True)
         return target
 
@@ -49,9 +49,9 @@ class OsuGameMemory:
     def profile_file(self) -> Path:
         """Level B: JSON store for persistent beatmap profiles (Kalman fine-tuning)."""
         if "PYTEST_CURRENT_TEST" in os.environ or os.environ.get("OSU_TEST_ENV") == "1":
-            target = self._root_dir / "data" / "osu_test_profiles.json"
+            target = resolve_data_path("osu_test_profiles.json")
         else:
-            target = self._root_dir / "data" / "osu_beatmap_profiles.json"
+            target = resolve_data_path("osu_beatmap_profiles.json")
         target.parent.mkdir(parents=True, exist_ok=True)
         return target
 
@@ -59,9 +59,9 @@ class OsuGameMemory:
     def skill_file(self) -> Path:
         """Level C: JSON store for cross-beatmap mechanic/skill proficiencies."""
         if "PYTEST_CURRENT_TEST" in os.environ or os.environ.get("OSU_TEST_ENV") == "1":
-            target = self._root_dir / "data" / "osu_test_skill_memory.json"
+            target = resolve_data_path("osu_test_skill_memory.json")
         else:
-            target = self._root_dir / "data" / "osu_skill_memory.json"
+            target = resolve_data_path("osu_skill_memory.json")
         target.parent.mkdir(parents=True, exist_ok=True)
         return target
 

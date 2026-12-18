@@ -4,7 +4,6 @@ Connects Perception, World State, Planning, Input, Safety, and Evaluation domain
 """
 
 import ctypes
-import json
 import logging
 import math
 import os
@@ -12,7 +11,6 @@ import re
 import sys
 import threading
 import time
-import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -26,9 +24,6 @@ if sys.stdout and hasattr(sys.stdout, "reconfigure"):
 from src.gameplay.osu.beatmap.loader import BeatmapLoader
 from src.gameplay.osu.beatmap.models import (
     BeatmapData,
-    HitCircle,
-    Slider,
-    Spinner,
 )
 from src.gameplay.osu.beatmap.timeline import HitObjectTimeline
 from src.gameplay.osu.core.clock import clock
@@ -36,7 +31,6 @@ from src.gameplay.osu.core.data_channels import frame_channel
 from src.gameplay.osu.core.gpu_engine import gpu_engine
 from src.gameplay.osu.core.state_store import (
     GameMode,
-    ModeDetectionStatus,
     OperatingState,
     SystemState,
     state_store,
@@ -70,7 +64,6 @@ from src.gameplay.osu.perception.capture import (
 )
 from src.gameplay.osu.perception.detector import VisionDetector
 from src.gameplay.osu.perception.mode_detector import (
-    ModeDetectionService,
     mode_detection_service,
 )
 from src.gameplay.osu.perception.preprocessor import (

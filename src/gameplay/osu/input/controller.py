@@ -6,11 +6,10 @@ Single point of contact for OS input execution, state tracking, and stuck-key pr
 import heapq
 import logging
 import threading
-import time
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.gameplay.osu.core.clock import clock
-from src.gameplay.osu.core.state_store import GameMode, InputState, state_store
+from src.gameplay.osu.core.state_store import InputState, state_store
 from src.gameplay.osu.input.action_model import (
     ActionIntent,
     ActionType,
@@ -164,6 +163,25 @@ class CentralInputController:
 
             action.status = InputStateStatus.SUBMISSION
             success = False
+
+            # A queued aim waypoint may fail (focus loss, user intervention) or
+            # the cursor may move after it succeeds. Re-establish the hit position
+            # immediately before the press, and never click after a failed move.
+            # Foreign notes must not pull the cursor away from an active slider.
+            if (
+                self.auto_aim_enabled
+                and action.metadata.get("requires_hit_position", False)
+                and action.action_type in (
+                    ActionType.KEY_TAP, ActionType.KEY_DOWN,
+                    ActionType.MOUSE_CLICK, ActionType.MOUSE_DOWN,
+                )
+                and action.x is not None and action.y is not None
+                and (self._active_slider_owner is None or self._active_slider_owner == action.target_id)
+            ):
+                if not self._backend.move_cursor(int(action.x), int(action.y)):
+                    action.status = InputStateStatus.REJECTED
+                    return False
+                self._cursor_pos = (action.x, action.y)
 
             if action.action_type == ActionType.MOUSE_MOVE:
                 # 1. Stale / invalidated target suppression:

@@ -10,13 +10,12 @@ import json
 import logging
 import os
 import subprocess
-import sys
 import threading
 import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.gameplay.osu.core.clock import clock
 

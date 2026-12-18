@@ -9,17 +9,11 @@ Validates:
 6. High-velocity slider tracking step density (8ms sampling for v > 2.2 px/ms).
 """
 
-import math
-import numpy as np
 import pytest
 
 from src.gameplay.osu.beatmap.models import (
-    BeatmapData,
     CurveType,
-    DifficultySection,
-    GeneralSection,
     HitCircle,
-    HitObject,
     HitObjectFlag,
     Slider,
     Spinner,
@@ -30,7 +24,6 @@ from src.gameplay.osu.math.slider_curves import (
     calculate_slider_path,
     clip_points_to_length,
     sample_catmull_rom,
-    sample_perfect_circle,
 )
 from src.gameplay.osu.perception.detector import VisionDetector
 from src.gameplay.osu.perception.preprocessor import PlayfieldPreprocessor

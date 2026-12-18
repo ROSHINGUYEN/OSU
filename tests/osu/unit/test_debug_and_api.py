@@ -2,18 +2,14 @@
 Unit tests for osu! Visual Debug Logger, Tosu Integration, REST API, and Ground-Truth Override.
 """
 
-import json
 import numpy as np
-import pytest
 from fastapi.testclient import TestClient
 
 from src.gameplay.osu.api.server import app
 from src.gameplay.osu.beatmap.models import HitCircle
-from src.gameplay.osu.core.state_store import GameMode, state_store
 from src.gameplay.osu.evaluation.debug_logger import VisualDebugLogger
 from src.gameplay.osu.integrations.tosu_client import TosuClient
 from src.gameplay.osu.perception.detector import DetectedObject
-from src.gameplay.osu.perception.mode_detector import mode_detection_service
 from src.gameplay.osu.perception.preprocessor import PlayfieldPreprocessor
 from src.gameplay.osu.perception.tracker import TrackedObject
 from src.gameplay.osu.world.reconciliation import ReconciliationService

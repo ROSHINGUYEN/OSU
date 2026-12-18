@@ -3,9 +3,7 @@ Unit Tests for Phase 8: Permission Leases, Safety Supervisor, and Recovery FSM/O
 """
 
 import time
-import pytest
 
-from src.gameplay.osu.core.clock import clock
 from src.gameplay.osu.core.state_store import (
     GameMode,
     ModeDetectionStatus,

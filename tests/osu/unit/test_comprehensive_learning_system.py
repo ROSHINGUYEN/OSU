@@ -6,31 +6,22 @@ Tests Feedback Provenance, 3-Tier Persistent Memory (Session, Beatmap Kalman, Sk
 and Contextual Strategy Learner.
 """
 
-import os
-import json
-import pytest
-from pathlib import Path
 
 from src.gameplay.osu.evaluation.diagnostics import (
     DiagnosisReport,
     ErrorCategory,
     GameplayDiagnosticsEngine,
-    diagnostics_engine,
 )
 from src.gameplay.osu.evaluation.feedback import (
     FeedbackEvaluator,
     ObservationSource,
 )
 from src.gameplay.osu.evaluation.game_memory import OsuGameMemory
-from src.gameplay.osu.evaluation.metrics import GameplayMetrics
 from src.gameplay.osu.evaluation.strategy_learner import (
     StrategyLearner,
-    strategy_learner,
 )
 from src.gameplay.osu.planning.adaptive_policy import (
     AdaptivePlanningPolicy,
-    PolicyBounds,
-    adaptive_policy,
 )
 from src.gameplay.osu.core.state_store import GameMode
 
@@ -420,7 +411,6 @@ def test_standard_key_safety_guard_blocks_non_standard_keys():
     from src.gameplay.osu.app import OsuGameplayApp
     from src.gameplay.osu.input.action_model import ActionIntent, ActionType
     from src.gameplay.osu.input.backends.mock_backend import MockInputBackend
-    from src.gameplay.osu.core.state_store import state_store, GameMode
     from src.gameplay.osu.perception.mode_detector import mode_detection_service
     from src.gameplay.osu.core.clock import clock
 

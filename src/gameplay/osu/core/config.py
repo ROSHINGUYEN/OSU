@@ -3,7 +3,6 @@ Central Configuration for Shiori AI osu! Gameplay System.
 Provides type validation, default settings, and environment variable overrides.
 """
 
-import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 

@@ -1,4 +1,4 @@
-﻿@echo off
+@echo off
 chcp 65001 >nul
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
@@ -18,12 +18,9 @@ echo.
 
 :: 1. Xác định môi trường Python
 set "PY_EXE=python"
-if exist "..\Project_AI\.venv\Scripts\python.exe" (
-    set "PY_EXE=..\Project_AI\.venv\Scripts\python.exe"
-    echo [OK] Đã tìm thấy Python Environment.
-) else if exist ".venv\Scripts\python.exe" (
+if exist ".venv\Scripts\python.exe" (
     set "PY_EXE=.venv\Scripts\python.exe"
-    echo [OK] Đã tìm thấy Local Python Environment.
+    echo [OK] Local Python environment.
 ) else (
     echo [INFO] Sử dụng Python hệ thống: %PY_EXE%
 )
@@ -63,12 +60,15 @@ echo =====================================================================
 echo.
 
 "%PY_EXE%" "%~dp0run_osu.py" %*
+set "ENGINE_EXIT_CODE=%ERRORLEVEL%"
 
 :: 5. Tự động dọn dẹp và tắt hoàn toàn tosu khi đóng game hoặc thoát
 taskkill /F /IM tosu.exe >nul 2>&1
 
-if %ERRORLEVEL% NEQ 0 (
+if %ENGINE_EXIT_CODE% NEQ 0 (
     echo.
-    echo [ERROR] Ứng dụng kết thúc với mã lỗi %ERRORLEVEL%.
+    echo [ERROR] Ứng dụng kết thúc với mã lỗi %ENGINE_EXIT_CODE%.
     pause
 )
+
+exit /b %ENGINE_EXIT_CODE%

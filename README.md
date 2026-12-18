@@ -1,5 +1,17 @@
 # 🎯 OSU! Autonomous Play & Real-Time Rhythm Companion
 
+Hướng dẫn cài đặt, cấu trúc source và test chạy bền: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
+## Roadmap nâng cấp
+
+Xem [ROADMAP.md](ROADMAP.md) để theo dõi kế hoạch bổ sung chế độ chỉ quan sát, phân tích phiên chơi/replay, luyện tập cá nhân hóa và mô phỏng offline. Các mốc này là đề xuất, chưa phải tính năng đã phát hành. Những tuyên bố “anti-ban” bên dưới chưa được kiểm chứng và không phải cam kết bảo vệ tài khoản.
+
+### Hiệu chỉnh timing thích ứng
+
+`src/gameplay/osu/timing/calibration.py` dùng median/MAD để lọc hit error bất thường, điều chỉnh gain theo số mẫu mới và giảm gain khi dữ liệu phân tán. Mỗi lần cập nhật thay đổi tối đa 3 ms, giữ nguyên offset khi sai lệch nằm trong ±1 ms và bỏ qua NaN/vô cực. Bộ hiệu chỉnh được dùng bởi vòng lặp gameplay hiện có.
+
+Trong mô phỏng độ trễ cố định +6 ms, mỗi gói gồm 8 hit với nhiễu xác định từ −0.4 đến +0.4 ms, bản mới giữ sai lệch trong ±1 ms từ gói thứ 4; bản trước cần đến gói thứ 8. Đây là kết quả mô phỏng, chưa chứng minh mức cải thiện accuracy trong game thật. Kiểm thử hồi quy nằm ở `tests/osu/unit/test_robust_timing_calibration.py`.
+
 [![GitHub Repository](https://img.shields.io/badge/GitHub-ROSHINGUYEN%2FOSU-blue?logo=github)](https://github.com/ROSHINGUYEN/OSU)
 [![Engine](https://img.shields.io/badge/Engine-Zero--Latency%20Memory-brightgreen.svg)](#)
 [![Python Version](https://img.shields.io/badge/Python-3.11+-blue.svg)](#)

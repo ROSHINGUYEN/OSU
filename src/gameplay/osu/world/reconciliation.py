@@ -6,11 +6,11 @@ Fuses offline beatmap timelines with live visual tracking to produce trusted Wor
 import logging
 import math
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 logger = logging.getLogger("Shiori.Osu.Reconciliation")
 
-from src.gameplay.osu.beatmap.models import HitCircle, HitObject, Slider, Spinner
+from src.gameplay.osu.beatmap.models import HitCircle
 from src.gameplay.osu.beatmap.timeline import HitObjectTimeline
 from src.gameplay.osu.perception.preprocessor import PlayfieldPreprocessor
 from src.gameplay.osu.perception.tracker import TrackedObject

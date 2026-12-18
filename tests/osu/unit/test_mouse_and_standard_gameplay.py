@@ -4,7 +4,6 @@ Unit Tests for Mouse Movement, Mouse Buttons, Slider Dragging & Standard Mode Ga
 
 import math
 import time
-import pytest
 from unittest.mock import MagicMock, patch, Mock
 
 from src.gameplay.osu.beatmap.models import HitCircle, Slider, Spinner
@@ -145,8 +144,6 @@ def test_auto_aim_disabled_skips_mouse_movement():
     from src.gameplay.osu.app import OsuGameplayApp
     from src.gameplay.osu.core.state_store import (
         GameMode,
-        ModeDetectionStatus,
-        ModeState,
         state_store,
     )
     state_store.mutate_domain("mode", lambda curr: ModeState(mode=GameMode.STANDARD, status=ModeDetectionStatus.MODE_CONFIRMED), caller="system")
@@ -240,8 +237,6 @@ def test_standard_vision_reconciliation_time_ordering():
     from src.gameplay.osu.perception.preprocessor import PlayfieldPreprocessor
     from src.gameplay.osu.core.state_store import (
         GameMode,
-        ModeDetectionStatus,
-        ModeState,
         state_store,
     )
 
@@ -361,9 +356,7 @@ def test_optical_first_hit_slider_holds_down_and_syncs_timeline():
     from src.gameplay.osu.input.backends.mock_backend import MockInputBackend
     from src.gameplay.osu.beatmap.models import Slider, BeatmapData
     from src.gameplay.osu.beatmap.timeline import HitObjectTimeline
-    from src.gameplay.osu.perception.tracker import TrackedObject
 
-    from src.gameplay.osu.core.state_store import ModeState, ModeDetectionStatus
     state_store.mutate_domain("mode", lambda curr: ModeState(mode=GameMode.STANDARD, status=ModeDetectionStatus.MODE_CONFIRMED), caller="system")
     app = OsuGameplayApp()
     app.auto_aim_enabled = True
@@ -461,7 +454,6 @@ def test_dynamic_visual_calibration_eliminates_drift():
 def test_minimized_window_is_iconic_handling():
     """Verify find_osu_window_region rejects iconic/minimized windows with -32000 coordinates."""
     from unittest.mock import patch
-    import ctypes.wintypes
 
     with patch("src.gameplay.osu.perception.capture.find_osu_window_hwnd", return_value=12345), \
          patch("ctypes.windll.user32.IsIconic", return_value=1):

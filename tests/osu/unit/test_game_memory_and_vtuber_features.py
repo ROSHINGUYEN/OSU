@@ -1,29 +1,25 @@
 """
-Unit Tests for Shiori osu! Game Memory, Self-Tuning, and VTuber Expressions
+Unit Tests for osu! Game Memory, Self-Tuning, and Disabled VTuber Bridge
 ===========================================================================
 Verifies:
 1. OsuGameMemory logging, filtering, and performance analysis.
 2. Self-tuning lead time adjustments based on historical error patterns.
-3. Fast/Hard beatmap detection triggering 'thinking' expression.
-4. Combo milestones (20, 50, 100) triggering 'happy' / 'excited'.
-5. Thua / Defeat / HP=0 triggering 'slapstick' (chảo úp đầu) emotion.
-6. Game session termination logging all outcomes (pass, fail, quit) to memory.
+3. Internal emotion events for hard maps, combo milestones, and failure.
+4. VTuber bridge calls remain disabled no-ops in pure gameplay mode.
+5. Long slider preservation and cursor ownership.
 """
 
-import json
 import tempfile
-import time
 from pathlib import Path
 
 import pytest
 
 from src.gameplay.osu.app import OsuGameplayApp
 from src.gameplay.osu.beatmap.models import BeatmapData, DifficultySection, MetadataSection
-from src.gameplay.osu.core.state_store import GameMode, state_store
+from src.gameplay.osu.core.state_store import GameMode
 from src.gameplay.osu.evaluation.game_memory import OsuGameMemory
 from src.gameplay.osu.input.backends.mock_backend import MockInputBackend
-from src.gameplay.osu.integrations.tosu_client import tosu_client
-from src.gameplay.osu.integrations.vts_bridge import osu_vts_bridge
+from src.gameplay.osu.integrations.vts_bridge import OsuMotionBridge, OsuVTSBridge, osu_vts_bridge
 from src.gameplay.osu.timing.calibration import timing_calibrator
 
 
@@ -112,16 +108,17 @@ def test_game_memory_self_tuning_application():
         assert timing_calibrator.adaptive_offset_ms > initial_offset
 
 
-def test_vts_bridge_emotion_mapping():
-    """Verify OsuVTSBridge has slapstick, thinking, happy, and fail emotions defined."""
-    assert "slapstick" in osu_vts_bridge.EMOTION_MAP
-    assert "pan" in osu_vts_bridge.EMOTION_MAP
-    assert "fail" in osu_vts_bridge.EMOTION_MAP
-    assert "thinking" in osu_vts_bridge.EMOTION_MAP
-    assert "happy" in osu_vts_bridge.EMOTION_MAP
+def test_vts_bridge_emotions_remain_disabled():
+    """The shared bridge accepts legacy emotion calls without enabling VTuber output."""
+    assert osu_vts_bridge.enabled is False
+    assert osu_vts_bridge.is_connected is False
+    assert osu_vts_bridge.EMOTION_MAP == {}
 
-    hk, exp = osu_vts_bridge.EMOTION_MAP["slapstick"]
-    assert hk == "脸盆"
+    for emotion in ("slapstick", "pan", "fail", "thinking", "happy", "neutral"):
+        assert osu_vts_bridge.trigger_emotion(emotion, duration=3.0) is None
+        assert osu_vts_bridge.enabled is False
+        assert osu_vts_bridge.is_connected is False
+        assert osu_vts_bridge.EMOTION_MAP == {}
 
 
 def test_hard_map_triggers_thinking_emotion():
@@ -199,55 +196,23 @@ def test_combo_milestones_and_slapstick_on_fail():
     assert "chảo" in fail_events[0][2]
 
 
-def test_vts_bridge_lip_sync_and_motion_tracking():
-    """Verify OsuVTSBridge supports lip-sync and dynamic facial/eye tracking."""
-    import asyncio
-    import threading
-    from src.gameplay.osu.integrations.vts_bridge import OsuVTSBridge
-    bridge = OsuVTSBridge()
-    bridge.enabled = True
+@pytest.mark.parametrize("bridge_type", [OsuVTSBridge, OsuMotionBridge])
+def test_vts_bridge_tracking_is_noop(bridge_type):
+    """Gameplay tracking is safe without a VTS client or an event loop."""
+    bridge = bridge_type()
+    initial_state = {"enabled": False, "is_connected": False, "EMOTION_MAP": {}}
+    assert vars(bridge) == initial_state
 
-    # Test tracking coordinate mapping
-    injected_params = []
-
-    class MockClient:
-        is_authenticated = True
-        is_connected = True
-
-        async def inject_parameters(self, params):
-            injected_params.extend(params)
-            return True
-
-        async def inject_parameter(self, param, value, weight=1.0):
-            injected_params.append({"id": param, "value": value, "weight": weight})
-            return True
-
-    bridge._client = MockClient()
-    bridge._loop = asyncio.new_event_loop()
-    t = threading.Thread(target=bridge._loop.run_forever, daemon=True)
-    t.start()
-
-    try:
-        # Cursor at top-right (1400, 200) on 1600x900 screen
-        bridge.update_gameplay_tracking(
-            cursor_x=1400.0,
-            cursor_y=200.0,
+    for cursor_x, cursor_y, combo in ((1400.0, 200.0, 35), (0.0, 900.0, 0)):
+        assert bridge.update_gameplay_tracking(
+            cursor_x=cursor_x,
+            cursor_y=cursor_y,
             window_w=1600.0,
             window_h=900.0,
             bpm=200.0,
-            combo=35,
-        )
-        time.sleep(0.05)
-
-        assert len(injected_params) >= 5
-        param_map = {p["id"]: p["value"] for p in injected_params}
-        assert param_map["FaceAngleX"] > 0.0  # Aiming to the right -> FaceAngleX > 0
-        assert param_map["FaceAngleY"] > 0.0  # Aiming to top -> FaceAngleY > 0
-        assert param_map["EyeLeftX"] > 0.0
-        assert "BodyAngleX" in param_map
-    finally:
-        bridge._loop.call_soon_threadsafe(bridge._loop.stop)
-        t.join(timeout=0.5)
+            combo=combo,
+        ) is None
+        assert vars(bridge) == initial_state
 
 
 def test_long_slider_preservation_and_mouse_lock():

@@ -3,14 +3,13 @@ Unit Tests for Buzz Slider Smoothing, Tail Dwell Calibration Alignment, and Dead
 """
 
 import time
-import pytest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from src.gameplay.osu.beatmap.models import Slider, HitCircle, HitObjectFlag, CurveType
 from src.gameplay.osu.brains.standard_brain import StandardBrain
 from src.gameplay.osu.input.backends.win32_sendinput import Win32SendInputBackend
-from src.gameplay.osu.input.action_model import ActionType, CursorOwnerState
-from src.gameplay.osu.planning.planner import WorldObject
+from src.gameplay.osu.input.action_model import ActionType
+from src.gameplay.osu.world.object_lifecycle import WorldObject
 from src.gameplay.osu.timing.calibration import timing_calibrator
 
 

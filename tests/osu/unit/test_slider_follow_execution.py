@@ -14,10 +14,8 @@ Validates:
 """
 
 import math
-import time
 from unittest.mock import MagicMock
 
-import pytest
 
 from src.gameplay.osu.app import OsuGameplayApp
 from src.gameplay.osu.beatmap.models import CurveType, HitCircle, Slider
@@ -40,11 +38,10 @@ from src.gameplay.osu.input.controller import CentralInputController
 from src.gameplay.osu.input.queue import CentralInputQueue
 from src.gameplay.osu.math.slider_curves import (
     calculate_slider_path,
-    clip_points_to_length,
     sample_perfect_circle,
 )
 from src.gameplay.osu.perception.preprocessor import PlayfieldPreprocessor
-from src.gameplay.osu.world.object_lifecycle import ObjectLifecycleState, WorldObject
+from src.gameplay.osu.world.object_lifecycle import WorldObject
 
 
 # ---------------------------------------------------------------------------

@@ -16,12 +16,11 @@ from src.gameplay.osu.core import (
     CentralStateStore,
     OperatingState,
     GameMode,
-    ModeDetectionStatus,
     RecoveryFsmState,
     OsuGameplayConfig,
     default_config,
 )
-from src.gameplay.osu.core.state_store import SystemState, WorldState
+from src.gameplay.osu.core.state_store import WorldState
 
 
 # ==========================================

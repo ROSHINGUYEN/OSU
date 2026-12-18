@@ -4,7 +4,6 @@ Utilizes time.perf_counter_ns() for sub-microsecond resolution on Windows.
 """
 
 import time
-from typing import Optional
 
 
 class HighResolutionClock:

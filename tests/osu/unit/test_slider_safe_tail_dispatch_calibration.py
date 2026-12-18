@@ -3,12 +3,10 @@ Unit tests verifying slider safe tail dispatch time calibration,
 lead-time invariance, and adaptive timing calibrator noise deadband.
 """
 
-import pytest
 from src.gameplay.osu.brains.standard_brain import StandardBrain
 from src.gameplay.osu.beatmap.models import Slider, HitCircle, CurveType
 from src.gameplay.osu.world.object_lifecycle import WorldObject
 from src.gameplay.osu.timing.calibration import AdaptiveTimingCalibrator, timing_calibrator
-from src.gameplay.osu.input.action_model import ActionType
 
 
 def test_slider_key_down_and_up_lead_time_invariance():

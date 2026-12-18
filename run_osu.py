@@ -11,7 +11,6 @@ Repository: https://github.com/ROSHINGUYEN/OSU
 =============================================================================
 """
 
-import os
 import sys
 import time
 import signal
@@ -48,9 +47,8 @@ logging.basicConfig(
 logger = logging.getLogger("Osu.Companion")
 
 from src.gameplay.osu.app import osu_app
-from src.gameplay.osu.core.state_store import GameMode, state_store
 from src.gameplay.osu.api.server import start_osu_api_server
-from src.gameplay.osu.perception.capture import find_osu_window_hwnd, focus_osu_window
+from src.gameplay.osu.perception.capture import find_osu_window_hwnd
 from src.gameplay.osu.integrations.tosu_client import tosu_client
 from src.gameplay.osu.safety.humanizer import humanizer
 

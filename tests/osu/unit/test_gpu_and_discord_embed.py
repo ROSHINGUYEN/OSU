@@ -14,18 +14,11 @@ Verifies:
 5. OsuGameplayApp status exposes GPU acceleration telemetry.
 """
 
-from unittest.mock import MagicMock, patch
-import pytest
+from unittest.mock import patch
 
 from src.gameplay.osu.app import OsuGameplayApp
-from src.gameplay.osu.beatmap.models import HitCircle, Slider
-from src.gameplay.osu.brains.standard_brain import StandardBrain
-from src.gameplay.osu.core.clock import clock
-from src.gameplay.osu.core.gpu_engine import GpuAccelerationEngine, gpu_engine
-from src.gameplay.osu.input.backends.mock_backend import MockInputBackend
+from src.gameplay.osu.core.gpu_engine import gpu_engine
 from src.gameplay.osu.integrations.discord_reporter import OsuDiscordReporter, osu_discord_reporter
-from src.gameplay.osu.perception.preprocessor import PlayfieldPreprocessor
-from src.gameplay.osu.world.object_lifecycle import ObjectLifecycleState, WorldObject
 
 
 def test_gpu_engine_hardware_status():

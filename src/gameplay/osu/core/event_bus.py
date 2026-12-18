@@ -8,7 +8,7 @@ import inspect
 import logging
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Callable, Coroutine, Dict, List, Optional, Set, Union
+from typing import Any, Callable, Coroutine, Dict, List, Optional, Union
 
 logger = logging.getLogger("Shiori.Osu.EventBus")
 

@@ -6,13 +6,14 @@ density, deadline margin, preparation lead time) based on diagnosis feedback,
 with automatic regression detection and rollback mechanisms.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from src.gameplay.osu.evaluation.diagnostics import DiagnosisReport, ErrorCategory
+from src.gameplay.osu.core.paths import resolve_data_path
 
 
 @dataclass
@@ -74,11 +75,10 @@ class AdaptivePlanningPolicy:
 
     @property
     def policy_file(self) -> Path:
-        root = Path(__file__).resolve().parents[4]
         if "PYTEST_CURRENT_TEST" in os.environ or os.environ.get("OSU_TEST_ENV") == "1":
-            target = root / "data" / "osu_test_adaptive_policy.json"
+            target = resolve_data_path("osu_test_adaptive_policy.json")
         else:
-            target = root / "data" / "osu_adaptive_policy.json"
+            target = resolve_data_path("osu_adaptive_policy.json")
         target.parent.mkdir(parents=True, exist_ok=True)
         return target
 

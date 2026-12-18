@@ -13,23 +13,18 @@ Covers:
 - P0-10: CatchBrain kinematics clamping and non-conflicting sequential movement
 """
 
-import math
-import time
-import pytest
 
 from src.gameplay.osu.app import OsuGameplayApp
 from src.gameplay.osu.beatmap.models import (
-    BeatmapData,
     HitCircle,
     Slider,
-    Spinner,
 )
 from src.gameplay.osu.beatmap.timeline import HitObjectTimeline
 from src.gameplay.osu.brains.standard_brain import StandardBrain
 from src.gameplay.osu.core.clock import clock
-from src.gameplay.osu.core.gpu_engine import GpuAccelerationEngine, gpu_engine
+from src.gameplay.osu.core.gpu_engine import GpuAccelerationEngine
 from src.gameplay.osu.core.state_store import GameMode, state_store
-from src.gameplay.osu.input.action_model import ActionIntent, ActionType, CursorOwnerState
+from src.gameplay.osu.input.action_model import ActionIntent, ActionType
 from src.gameplay.osu.input.backends.mock_backend import MockInputBackend
 from src.gameplay.osu.input.controller import CentralInputController
 from src.gameplay.osu.input.queue import CentralInputQueue

@@ -3,7 +3,6 @@ Risk-Aware Multi-Objective Utility Model for Action Candidate Selection.
 Balances Accuracy, Combo Protection, Execution Cost, and Subsequent Note Risk.
 """
 
-from typing import Dict
 from src.gameplay.osu.input.action_model import ActionIntent
 
 

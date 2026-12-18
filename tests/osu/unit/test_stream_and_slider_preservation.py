@@ -3,11 +3,9 @@ Unit Tests for Taiko High-BPM Stream Alternation, Big Note Dual Hits,
 Standard Slider Preservation on Overlapping Objects, and Anti-Stuck Key Re-Tap.
 """
 
-import pytest
 
 from src.gameplay.osu.beatmap.models import HitCircle, Slider
 from src.gameplay.osu.brains.standard_brain import StandardBrain
-from src.gameplay.osu.core.clock import clock
 from src.gameplay.osu.core.state_store import GameMode
 from src.gameplay.osu.input.action_model import ActionType
 from src.gameplay.osu.input.backends.mock_backend import MockInputBackend

@@ -2,9 +2,6 @@
 Unit Tests for Direct Memory-Driven Standard Aim and Click Engine
 """
 
-import time
-import pytest
-from unittest.mock import MagicMock, patch
 
 from src.gameplay.osu.app import OsuGameplayApp
 from src.gameplay.osu.core.clock import clock

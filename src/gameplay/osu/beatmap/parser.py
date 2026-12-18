@@ -3,7 +3,6 @@ High-Performance, Fault-Tolerant .osu Beatmap Parser for All 4 Modes.
 Parses timing points, calculates slider durations, and generates mode-specific objects.
 """
 
-import bisect
 import logging
 from typing import List, Optional, Tuple
 

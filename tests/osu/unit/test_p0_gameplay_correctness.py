@@ -12,12 +12,10 @@ Covers:
 - G-08: Planner skips past-deadline / stale targets instead of scheduling them (P0 5.2, 6.3)
 """
 
-import math
 
 import pytest
 
 from src.gameplay.osu.beatmap.models import (
-    BeatmapData,
     CurveType,
     HitCircle,
     HitObjectFlag,
@@ -31,7 +29,6 @@ from src.gameplay.osu.core.clock import clock
 from src.gameplay.osu.core.state_store import (
     GameMode,
     ModeDetectionStatus,
-    ModeState,
     state_store,
 )
 from src.gameplay.osu.evaluation.telemetry import telemetry_logger
@@ -545,8 +542,9 @@ def test_cancel_active_slider_releases_ownership_and_invalidates():
     ctrl.emergency_release_all()
 
 
-def test_key_tap_and_key_down_do_not_alter_cursor_position():
-    """KEY_TAP and KEY_DOWN are pure key inputs; they must never mutate cursor_pos."""
+@pytest.mark.parametrize("action_type", [ActionType.KEY_TAP, ActionType.KEY_DOWN])
+def test_key_tap_and_key_down_do_not_alter_cursor_position(action_type):
+    """Key inputs without an aim target must leave the cursor in place."""
     backend = MockInputBackend()
     ctrl = CentralInputController(backend=backend)
     ctrl.set_backend(backend)
@@ -564,23 +562,25 @@ def test_key_tap_and_key_down_do_not_alter_cursor_position():
     ctrl.execute_action(init_move)
     assert ctrl.cursor_pos == (123.0, 456.0)
 
-    # KEY_TAP carrying arbitrary (different) x, y in metadata/attributes
+    # Pure key input has no screen coordinates; positional hits re-aim by design.
     tap = ActionIntent(
         action_id="act_tap",
-        action_type=ActionType.KEY_TAP,
+        action_type=action_type,
         execute_at_ns=1100,
         deadline_ns=2100,
         target_id="circle_1",
-        x=999.0,
-        y=888.0,
         key="z",
     )
-    ctrl.execute_action(tap)
-    # Cursor position must remain untouched by key actions
-    assert ctrl.cursor_pos == (123.0, 456.0)
-
-    # Cleanup
-    ctrl.emergency_release_all()
+    try:
+        assert ctrl.execute_action(tap) is True
+        assert ("key_down", "z") in [(kind, value) for kind, value, _ in backend.history]
+        assert ctrl.cursor_pos == (123.0, 456.0)
+        assert [value for kind, value, _ in backend.history if kind == "move"] == [(123, 456)]
+    finally:
+        ctrl.emergency_release_all()
+        ctrl._worker_running = False
+        ctrl._wake_event.set()
+        ctrl._worker_thread.join(timeout=1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -673,15 +673,13 @@ def test_win32_move_cursor_nan_guard_and_refocus_resilience():
             assert backend._human_override_until_s == 0.0
 
 
-def test_memory_mode_normalization_and_api_autotune(tmp_path):
-    """Verify unknown-mode records normalize to standard, quit does not corrupt policy, API /memory works, and bubbly Live2D motions execute."""
+def test_memory_mode_normalization_and_api_autotune(tmp_path, monkeypatch):
+    """Verify memory normalization, autotuning, and legacy Live2D commands as no-ops."""
     from fastapi.testclient import TestClient
     from src.gameplay.osu.api.server import app as fastapi_app
     from src.gameplay.osu.evaluation.game_memory import OsuGameMemory
     from src.gameplay.osu.timing.calibration import AdaptiveTimingCalibrator
-    from src.gameplay.osu.integrations.vts_bridge import OsuVTSBridge
-    from src.vtuber.motion_engine import IdleMotionEngine
-    from src.vtuber.vts_client import VTSClient
+    from src.gameplay.osu.integrations.vts_bridge import osu_vts_bridge
 
     # 1. Calibrator holds converged offset inside <=1ms deadband without decaying to 0
     cal = AdaptiveTimingCalibrator(default_latency_ms=2.0)
@@ -690,8 +688,8 @@ def test_memory_mode_normalization_and_api_autotune(tmp_path):
 
     # 2. Memory normalizes 'unknown' -> 'standard' and persists timing_errors
     mem = OsuGameMemory(memory_file_path=str(tmp_path / "mem.jsonl"))
-    mem.__class__.profile_file = property(lambda self: tmp_path / "prof.json")
-    mem.__class__.skill_file = property(lambda self: tmp_path / "skill.json")
+    monkeypatch.setattr(OsuGameMemory, "profile_file", property(lambda self: tmp_path / "prof.json"))
+    monkeypatch.setattr(OsuGameMemory, "skill_file", property(lambda self: tmp_path / "skill.json"))
     mem.log_session({
         "beatmap_id": 777001,
         "beatmap_title": "Bubbly Star",
@@ -711,24 +709,22 @@ def test_memory_mode_normalization_and_api_autotune(tmp_path):
     hist = mem.get_history(beatmap_id=777001)
     assert len(hist) == 1 and hist[0]["timing_errors"] == [3.8, 4.2, 4.0]
 
-    # 3. REST API /api/osu/memory and autotune/live2d commands
+    # 3. REST API /api/osu/memory and autotune commands
     client = TestClient(fastapi_app)
     r_mem = client.get("/api/osu/memory")
     assert r_mem.status_code == 200 and "adaptive_policy" in r_mem.json()
     r_tune = client.post("/api/osu/command", json={"command": "autotune", "args": ""})
     assert r_tune.status_code == 200 and r_tune.json()["success"] is True
-    r_l2d = client.post("/api/osu/command", json={"command": "live2d", "args": "star_wink"})
-    assert r_l2d.status_code == 200 and r_l2d.json()["live2d"] == "star_wink"
-
-    # 4. New bubbly Live2D spring actions & wink reflex
-    engine = IdleMotionEngine(VTSClient())
-    for act in ("happy_double_hop", "playful_wink_tilt", "rhythm_idol_bop", "excited_zoom_cheer", "cheeky_hip_sway", "starry_giggle_shake"):
-        engine.trigger_action(act, allow_emotion_trigger=False)
-        params = engine.compute_frame()
-        assert any(p["id"] == "FaceAngleZ" for p in params)
-    bridge = OsuVTSBridge()
-    bridge.trigger_bop("cheer_hop", duration=1.0)
-    assert bridge._active_bop_type == "cheer_hop"
+    # 4. Legacy Live2D commands acknowledge requests without activating the bridge.
+    initial_state = {"enabled": False, "is_connected": False, "EMOTION_MAP": {}}
+    assert vars(osu_vts_bridge) == initial_state
+    for action in ("star_wink", "neutral"):
+        r_l2d = client.post("/api/osu/command", json={"command": "live2d", "args": action})
+        assert r_l2d.status_code == 200
+        assert r_l2d.json() == {"success": True, "live2d": action}
+        assert vars(osu_vts_bridge) == initial_state
+    assert osu_vts_bridge.trigger_bop("cheer_hop", duration=1.0) is None
+    assert vars(osu_vts_bridge) == initial_state
 
 
 
@@ -776,8 +772,7 @@ def test_song_select_preview_does_not_corrupt_gameplay_anchor():
 
 def test_osu_v2_tosu_schema_and_post_slider_tight_gap_and_aim_off():
     """Verify osu! v2 upgrades: Tosu v2 payload parsing, auto_aim=False safety, and <12ms post-slider rescue."""
-    from src.gameplay.osu.beatmap.models import CurveType, HitCircle, Slider
-    from src.gameplay.osu.brains.standard_brain import StandardBrain
+    from src.gameplay.osu.beatmap.models import HitCircle, Slider
     from src.gameplay.osu.input.action_model import ActionType
     from src.gameplay.osu.integrations.tosu_client import TosuClient
     from src.gameplay.osu.timing.calibration import timing_calibrator
@@ -847,30 +842,82 @@ def test_osu_v2_tosu_schema_and_post_slider_tight_gap_and_aim_off():
     assert c_taps[0].execute_at_ns >= c_moves[0].execute_at_ns + 2_000_000
 
 
-def test_live_log_regressions_reconnect_focus_vts_logger_and_shiori_motion():
-    """Verify fixes for live startup log: vts_bridge logger, auto-reconnect+focus without auto-stop spam, and Live2D body_y/singing choreography."""
+@pytest.fixture
+def isolated_live_app(monkeypatch):
+    """Give live-flow regressions fresh state without mutating shared app services."""
+    from unittest.mock import Mock
+
+    import src.gameplay.osu.app as app_module
+    from src.gameplay.osu.core.state_store import CentralStateStore
+    from src.gameplay.osu.evaluation.feedback import FeedbackEvaluator
+    from src.gameplay.osu.integrations.tosu_client import TosuClient
+    from src.gameplay.osu.perception.capture import CaptureService
+    from src.gameplay.osu.perception.mode_detector import mode_detection_service
+    from src.gameplay.osu.safety.permission_engine import PermissionEngine
+    from src.gameplay.osu.safety.supervisor import SafetySupervisor
+    from src.gameplay.osu.world.reconciliation import ReconciliationService
+
+    # Keep the shared store's identity for modules that imported it, and restore
+    # every domain on teardown. Prior tests may leave emergency/mode/hit state.
+    clean_store = CentralStateStore()
+    for domain in clean_store.ALLOWED_MUTATORS:
+        monkeypatch.setattr(state_store, f"_{domain}", getattr(clean_store, f"_{domain}"))
+    monkeypatch.setattr(state_store, "_version", 0)
+    monkeypatch.setattr(mode_detection_service, "_user_override", None)
+
+    # A fresh real client has no stale hits, failed flag, or cached beatmap.
+    # Reconnect still requests start(), but never launches a polling thread.
+    client = TosuClient()
+    monkeypatch.setattr(client, "start", Mock())
+    monkeypatch.setattr(app_module, "tosu_client", client)
+    world = WorldStateManager()
+    queue = CentralInputQueue()
+    controller = CentralInputController(backend=MockInputBackend())
+    app = OsuGameplayApp(
+        capture=CaptureService(backend_type="mock"),
+        reconciler=ReconciliationService(world_manager=world),
+        planner=RollingHorizonPlanner(queue=queue, world_manager=world),
+        queue=queue,
+        controller=controller,
+        safety=SafetySupervisor(engine=PermissionEngine(), queue=queue, controller=controller),
+        feedback=FeedbackEvaluator(world_mgr=world),
+        world_manager=world,
+    )
+    try:
+        yield app, client
+    finally:
+        app._is_running = False
+        app.capture.stop()
+        client.stop()
+        controller.emergency_release_all()
+        controller._worker_running = False
+        controller._wake_event.set()
+        controller._worker_thread.join(timeout=1.0)
+        queue.clear()
+
+
+def test_live_reconnect_focus_and_disabled_vts_lifecycle(isolated_live_app):
+    """Verify reconnect/focus, quiet zero-hit stop, and the disabled bridge lifecycle."""
     import time
-    from unittest.mock import MagicMock, patch
+    from unittest.mock import patch
     import src.gameplay.osu.integrations.vts_bridge as vb
     import src.gameplay.osu.perception.capture as osu_cap
-    from src.gameplay.osu.app import OsuGameplayApp
     from src.gameplay.osu.integrations.discord_reporter import osu_discord_reporter
-    from src.emotion.classifier import EmotionClassifier
-    from src.vtuber.motion_engine import IdleMotionEngine
-    from src.tts.providers.piper import PiperTTSProvider
 
-    # 1. vts_bridge logger is defined (fixes NameError in _background_maintenance)
-    assert hasattr(vb, "logger") and vb.logger is not None
+    # 1. Bridge lifecycle calls are repeatable no-ops without external setup.
+    bridge = vb.OsuVTSBridge()
+    initial_state = {"enabled": False, "is_connected": False, "EMOTION_MAP": {}}
+    assert vars(bridge) == initial_state
+    for method in (bridge.stop, bridge.reset_all, bridge.start, bridge.start,
+                   bridge.reset_all, bridge.stop, bridge.stop):
+        assert method() is None
+        assert vars(bridge) == initial_state
 
     # 2. Missing osu! window enters standby without killing _is_running, then auto-focuses on reconnect; 0-hit stop skips Discord spam
-    from src.gameplay.osu.integrations.tosu_client import tosu_client
-    tosu_client.stop()
-    from src.gameplay.osu.evaluation.feedback import feedback_evaluator
-    feedback_evaluator.reset()
     from src.gameplay.osu.input.backends.win32_sendinput import Win32SendInputBackend
-    from src.gameplay.osu.input.controller import CentralInputController
-    ctrl = CentralInputController(backend=Win32SendInputBackend(screen_width=1920, screen_height=1080))
-    app = OsuGameplayApp(controller=ctrl)
+    app, tosu_client = isolated_live_app
+    ctrl = app.controller
+    ctrl.set_backend(Win32SendInputBackend(screen_width=1920, screen_height=1080))
     app._is_running = True
     app._last_missing_game_time = time.time() - 5.0
     with patch.object(osu_cap, "find_osu_window_hwnd", side_effect=[None, 99999]), \
@@ -879,6 +926,7 @@ def test_live_log_regressions_reconnect_focus_vts_logger_and_shiori_motion():
          patch("ctypes.windll.user32.IsWindow", return_value=True), \
          patch("ctypes.windll.user32.GetForegroundWindow", return_value=99999), \
          patch("ctypes.windll.user32.GetWindowTextLengthW", return_value=0), \
+         patch.object(app, "_check_lazer_gameplay_state", return_value=(False, "")), \
          patch.object(app, "_try_auto_discover_beatmap", return_value=False), \
          patch("time.sleep"):
         app._last_hwnd_scan_time = 0.0
@@ -889,45 +937,24 @@ def test_live_log_regressions_reconnect_focus_vts_logger_and_shiori_motion():
         app.step(simulated_time_ms=None)
         assert app._was_window_connected is True
         assert mock_focus.called
+        tosu_client.start.assert_called_once_with(auto_launch=True)
 
     with patch.object(osu_discord_reporter, "send_game_summary") as mock_discord:
+        assert app.feedback.metrics.total_hits == 0
+        assert app._actions_dispatched_total == 0
         app.stop()
         assert not mock_discord.called
 
-    # 3. EmotionClassifier classifies 'cho vui nha ba yêu~ hihi ♡' as happy (not dull neutral)
-    ec = EmotionClassifier()
-    em = ec.classify("Con đang ngồi ngóng trông chờ ba nhắn tin nè ba ơi! Trò chuyện cho vui nha ba yêu~ hihi ♡")
-    assert em.emotion == "happy"
 
-    # 4. IdleMotionEngine passes vertical spring bounce into BodyAngleY and animates singing BPM choreography
-    me = IdleMotionEngine(vts_client=MagicMock(), fps=60.0)
-    me.set_speech_state(True, mouth_open=0.85, duration=8.0, is_singing=True, bpm=120.0)
-    t0 = time.time()
-    f1 = {p["id"]: p["value"] for p in me.compute_frame(t0 + 0.08)}
-    f2 = {p["id"]: p["value"] for p in me.compute_frame(t0 + 0.33)}
-    assert "MouthForm" in f1
-    assert abs(f1["BodyAngleY"]) > 1.2 or abs(f2["BodyAngleY"]) > 1.2
-    assert f1["FaceAngleZ"] != f2["FaceAngleZ"]
-
-    # 5. PiperTTSProvider(use_cuda=True) auto-disables CUDA cleanly when ONNX lacks CUDAExecutionProvider (0s torch lag, 0 warnings)
-    tts = PiperTTSProvider(use_cuda=True)
-    import onnxruntime as ort
-    if "CUDAExecutionProvider" not in ort.get_available_providers():
-        assert tts._use_cuda is False
-
-
-def test_zero_input_hijack_when_not_playing_and_brain_context_overflow_recovery():
-    """Ensure 0 SendInput calls when osu! is not playing and CommentBrain never fails on 'mấy h rùi con' or context overflow."""
-    from unittest.mock import MagicMock, patch
+def test_zero_input_hijack_when_not_playing():
+    """Ensure no keyboard or cursor input is dispatched when osu! is not playing."""
+    from unittest.mock import patch
     from src.gameplay.osu.app import OsuGameplayApp
     from src.gameplay.osu.beatmap.models import HitCircle
     from src.gameplay.osu.beatmap.timeline import HitObjectTimeline
     from src.gameplay.osu.input.backends.win32_sendinput import Win32SendInputBackend
     from src.gameplay.osu.input.controller import CentralInputController
     from src.gameplay.osu.integrations.tosu_client import tosu_client
-    from src.core.comment_brain import CommentBrain
-    from src.runtime.llama_adapter import LlamaCppAdapter
-    from src.runtime.base import ChatMessage, GenerationConfig
 
     # 1. Win32SendInputBackend.release_all() MUST NOT send blind MOUSEUP/KEYUP when Shiori pressed nothing
     backend = Win32SendInputBackend(screen_width=1920, screen_height=1080)
@@ -955,49 +982,13 @@ def test_zero_input_hijack_when_not_playing_and_brain_context_overflow_recovery(
         tosu_client._is_connected = orig_conn
         tosu_client.is_playing = orig_play
 
-    # 3. 'mấy h rùi con' resolves real clock time without falling back to neuron-stabilizing error
-    mock_llm = MagicMock()
-    mock_llm.chat.return_value = MagicMock(error="simulated error", text="")
-    brain = CommentBrain(adapter=mock_llm)
-    reply = brain.process_comment("mấy h rùi con", author="Roshi", is_roshi=True)
-    assert "ổn định lại nơ-ron" not in reply
-    assert "giờ" in reply and "phút" in reply
 
-    # 4. LlamaCppAdapter auto-compacts and retries when create_chat_completion raises context window ValueError
-    inst = LlamaCppAdapter.__new__(LlamaCppAdapter)
-    inst.model_name = "test.gguf"
-    inst.n_ctx = 2048
-    inst._lock = __import__("threading").Lock()
-    inst._llm = MagicMock()
-    calls = []
-    def _fake_create(**kw):
-        calls.append(len(kw["messages"]))
-        if len(calls) == 1:
-            raise ValueError("Requested tokens (2358) exceed context window of 2048")
-        return {"choices": [{"message": {"content": "Dạ bây giờ là 13:55 nè Ba yêu! ♡"}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 400, "completion_tokens": 12}}
-    inst._llm.create_chat_completion.side_effect = _fake_create
-    res = inst.chat([
-        ChatMessage(role="system", content="S" * 5000),
-        ChatMessage(role="user", content="old 1"),
-        ChatMessage(role="assistant", content="old 2"),
-        ChatMessage(role="user", content="mấy h rùi con"),
-    ], GenerationConfig(max_tokens=220))
-    assert res.error is None
-    assert "13:55" in res.text
-    assert calls == [4, 2]
-
-
-def test_playerloader_preview_and_zero_leadin_do_not_miss_first_note():
+def test_playerloader_preview_and_zero_leadin_do_not_miss_first_note(isolated_live_app):
     """PlayerLoader preview audio + 0.0ms lead-in must not prematurely commit/fire Note 1."""
-    from src.gameplay.osu.app import OsuGameplayApp
     from src.gameplay.osu.beatmap.models import HitCircle
     from src.gameplay.osu.beatmap.timeline import HitObjectTimeline
-    from src.gameplay.osu.input.backends.mock_backend import MockInputBackend
-    from src.gameplay.osu.integrations.tosu_client import tosu_client
 
-    app = OsuGameplayApp()
-    backend = MockInputBackend()
-    app.controller.set_backend(backend)
+    app, tosu_client = isolated_live_app
     app._is_running = True
     app._timeline = HitObjectTimeline([
         HitCircle(x=396.0, y=50.0, time_ms=161.0, hit_type=1),

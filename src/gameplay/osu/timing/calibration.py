@@ -3,6 +3,8 @@ Adaptive Timing Offset and Latency Calibration Engine.
 Continuously measures feedback errors to eliminate audio-visual-input latency.
 """
 
+import math
+from statistics import median
 from typing import List, Optional
 
 from src.gameplay.osu.core.clock import clock
@@ -17,14 +19,23 @@ class AdaptiveTimingCalibrator:
         default_latency_ms: float = 14.5,
         learning_rate: float = 0.12,
         max_offset_ms: float = 8.0,
+        max_adjustment_ms: float = 3.0,
     ):
+        if not math.isfinite(learning_rate) or not 0.0 < learning_rate <= 1.0:
+            raise ValueError("learning_rate must be finite and in (0, 1]")
+        if not math.isfinite(max_offset_ms) or max_offset_ms < 0.0:
+            raise ValueError("max_offset_ms must be finite and non-negative")
+        if not math.isfinite(max_adjustment_ms) or max_adjustment_ms <= 0.0:
+            raise ValueError("max_adjustment_ms must be finite and positive")
         self._system_latency_ms = default_latency_ms
         self._baseline_hardware_offset_ms = 0.0
         self._adaptive_offset_ms = 0.0
         self._learning_rate = learning_rate
         self._max_offset_ms = max_offset_ms
+        self._max_adjustment_ms = max_adjustment_ms
         self._sample_errors: List[float] = []
         self._last_consumed_hit_count: int = 0
+        self._accepted_hit_count: int = 0
 
     @property
     def system_latency_ms(self) -> float:
@@ -85,13 +96,17 @@ class AdaptiveTimingCalibrator:
 
     def consume_hit_errors(self, hit_errors: List[float]) -> float:
         """
-        Closed-loop real-time timing feedback from Tosu hitErrorArray.
-        Filters out notelock/release outliers (abs(err) > 35ms),
-        and applies smooth proportional correction to adaptive_offset_ms.
-        Positive error = hit too late -> increase adaptive_offset_ms (dispatches earlier).
-        Negative error = hit too early -> decrease adaptive_offset_ms (dispatches later).
+        Consume a cumulative Tosu hitErrorArray once per new sample.
+
+        Median/MAD rejection removes isolated errors even inside the 35ms
+        validity window. The gain accounts for the number of retained samples,
+        while dispersion and a step limit prevent noisy batches from jerking
+        the dispatch deadline. Positive residuals increase the dispatch lead.
+        Call reset_offset on a retry; array length alone cannot identify every
+        possible replacement or a fixed-length rolling array.
         """
         if not hit_errors:
+            self._last_consumed_hit_count = 0
             return self._adaptive_offset_ms
 
         # Detect array reset on song transition or rewind
@@ -104,58 +119,59 @@ class AdaptiveTimingCalibrator:
         new_samples = hit_errors[self._last_consumed_hit_count:]
         self._last_consumed_hit_count = len(hit_errors)
 
-        valid_errors = [float(e) for e in new_samples if abs(e) <= 35.0]
-        if not valid_errors:
-            return self._adaptive_offset_ms
-
-        # Use median for robust rejection of accidental edge hits
-        valid_errors.sort()
-        median_err = valid_errors[len(valid_errors) // 2]
-
-        # Precision Deadband: Sub-millisecond noise (|median_err| <= 1.0ms) is well within pure 300 window;
-        # hold the converged offset rock-steady instead of decaying it back towards 0.0ms
-        if abs(median_err) <= 1.0:
-            return self._adaptive_offset_ms
-
-        self._sample_errors.append(median_err)
-        if len(self._sample_errors) > 50:
-            self._sample_errors.pop(0)
-
-        # Two-stage adaptive learning rate: fast initial convergence (0.28) on first 5 samples
-        # to eliminate startup offsets within 2-3 notes, smoothly settling to steady state (0.10)
-        if len(self._sample_errors) <= 5 and self._learning_rate == 0.12:
-            eff_lr = 0.28
-        elif self._learning_rate == 0.12:
-            eff_lr = 0.10
-        else:
-            eff_lr = self._learning_rate
-
-        adjustment = eff_lr * median_err
-        self._adaptive_offset_ms += adjustment
-        self._adaptive_offset_ms = max(-self._max_offset_ms, min(self._max_offset_ms, self._adaptive_offset_ms))
-        self._sync_to_store()
+        valid_errors = [float(e) for e in new_samples if math.isfinite(e) and abs(e) <= 35.0]
+        self._apply_feedback(valid_errors)
         return self._adaptive_offset_ms
 
-    def record_hit_sample(self, error_ms: float, confidence: float = 1.0) -> None:
-        """
-        Incorporate observed timing error:
-        error_ms = actual_hit_time_ms - target_time_ms.
-        Positive error = hit too late -> increase offset to hit earlier.
-        """
-        if confidence < 0.7 or abs(error_ms) > 35.0:
-            return  # Discard untrusted or outlier hits
+    def _apply_feedback(self, errors: List[float]) -> None:
+        """Robust bounded feedback shared by cumulative and single-hit callers."""
+        if not errors:
+            return
 
-        self._sample_errors.append(error_ms)
-        if len(self._sample_errors) > 50:
-            self._sample_errors.pop(0)
+        center = median(errors)
+        mad = median([abs(error - center) for error in errors])
+        # A floor preserves normal quantization noise when MAD is zero.
+        scale_ms = 1.4826 * mad
+        rejection_radius_ms = max(3.0, 3.0 * scale_ms)
+        retained = [error for error in errors if abs(error - center) <= rejection_radius_ms]
+        residual_ms = sum(retained) / len(retained)
+        self._sample_errors.extend(retained)
+        self._sample_errors = self._sample_errors[-50:]
 
-        # Gradient update
-        delta = self._learning_rate * error_ms
-        self._adaptive_offset_ms += delta
+        # Fold per-hit gains into one batch gain. Cap evidence at eight hits
+        # because a delayed telemetry packet is not eight fresh control cycles.
+        remaining = 1.0
+        for index in range(min(len(retained), 8)):
+            if self._learning_rate == 0.12:
+                rate = 0.28 if self._accepted_hit_count + index < 5 else 0.10
+            else:
+                rate = self._learning_rate
+            remaining *= 1.0 - rate
+        self._accepted_hit_count += len(retained)
 
-        # Clamp offset
-        self._adaptive_offset_ms = max(-self._max_offset_ms, min(self._max_offset_ms, self._adaptive_offset_ms))
+        # Keep the converged offset instead of integrating sub-ms noise.
+        if abs(residual_ms) <= 1.0:
+            return
+
+        reliability = min(1.0, 4.0 / max(4.0, scale_ms))
+        adjustment = (1.0 - remaining) * reliability * residual_ms
+        adjustment = max(-self._max_adjustment_ms, min(self._max_adjustment_ms, adjustment))
+        self._adaptive_offset_ms = max(
+            -self._max_offset_ms,
+            min(self._max_offset_ms, self._adaptive_offset_ms + adjustment),
+        )
         self._sync_to_store()
+
+    def record_hit_sample(self, error_ms: float, confidence: float = 1.0) -> None:
+        """Incorporate a trusted residual; positive means the hit was late."""
+        if (
+            not math.isfinite(confidence)
+            or not 0.7 <= confidence <= 1.0
+            or not math.isfinite(error_ms)
+            or abs(error_ms) > 35.0
+        ):
+            return
+        self._apply_feedback([float(error_ms)])
 
     def calculate_dispatch_time_ns(self, target_time_ms: float, timeline_anchor_ns: int) -> int:
         """
@@ -174,6 +190,7 @@ class AdaptiveTimingCalibrator:
         self._adaptive_offset_ms = 0.0
         self._sample_errors.clear()
         self._last_consumed_hit_count = 0
+        self._accepted_hit_count = 0
         self._sync_to_store()
 
     def set_adaptive_offset_ms(self, offset_ms: float) -> float:

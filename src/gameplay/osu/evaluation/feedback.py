@@ -5,7 +5,7 @@ and drives adaptive timing calibration and game memory updates.
 """
 
 from enum import Enum
-from typing import List, Optional
+from typing import List
 
 from src.gameplay.osu.core.clock import clock
 from src.gameplay.osu.core.state_store import (

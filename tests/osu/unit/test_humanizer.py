@@ -2,7 +2,6 @@
 Unit tests for Shiori Anti-Ban & Biometric Humanization Engine.
 """
 
-import pytest
 from src.gameplay.osu.safety.humanizer import AntiBanHumanizer, HumanizerConfig
 
 

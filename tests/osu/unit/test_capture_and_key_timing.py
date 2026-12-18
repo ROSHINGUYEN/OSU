@@ -5,16 +5,12 @@ and multi-speed hit window calculation across diverse tempo/SV beatmaps.
 
 import time
 import numpy as np
-import pytest
 
 from src.gameplay.osu.app import OsuGameplayApp
-from src.gameplay.osu.core.clock import clock
 from src.gameplay.osu.core.state_store import GameMode, ModeDetectionStatus, ModeState, state_store
 from src.gameplay.osu.evaluation.debug_logger import visual_debugger
 from src.gameplay.osu.input.backends.mock_backend import MockInputBackend
 from src.gameplay.osu.input.controller import CentralInputController
-from src.gameplay.osu.perception.capture import CaptureService, MockCaptureBackend
-from src.gameplay.osu.perception.tracker import TrackedObject
 
 
 def test_visual_debugger_fast_jpeg_encoding():

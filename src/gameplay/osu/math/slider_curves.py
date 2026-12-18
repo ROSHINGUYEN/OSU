@@ -9,7 +9,7 @@ Ensures cursor stays locked to the center of the slider ball, preventing slider 
 """
 
 import math
-from typing import List, Optional, Tuple
+from typing import List, Tuple
 
 from src.gameplay.osu.beatmap.models import CurveType, Slider
 

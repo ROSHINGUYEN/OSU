@@ -4,12 +4,10 @@ and Sub-millisecond Two-Stage Adaptive Timing Calibration.
 """
 
 import math
-import pytest
 from src.gameplay.osu.beatmap.models import CurveType, HitCircle, Slider, Spinner
 from src.gameplay.osu.brains.standard_brain import StandardBrain
 from src.gameplay.osu.core.clock import clock
 from src.gameplay.osu.input.action_model import ActionType, CursorOwnerState
-from src.gameplay.osu.perception.preprocessor import PlayfieldPreprocessor
 from src.gameplay.osu.timing.calibration import AdaptiveTimingCalibrator
 from src.gameplay.osu.world.object_lifecycle import WorldObject
 

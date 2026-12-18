@@ -5,7 +5,7 @@ Defines four-tier state tracking and action contracts.
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from src.gameplay.osu.core.state_store import GameMode
 

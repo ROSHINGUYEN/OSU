@@ -19,7 +19,7 @@ import time
 import random
 import hashlib
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, Optional, Tuple
 
 logger = logging.getLogger("Shiori.Osu.Humanizer")
