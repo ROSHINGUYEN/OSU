@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>🌸 Shiori AI — Bảng Điều Khiển osu! Zero-Latency (Tosu Memory Engine)</title>
+    <title>🌸 Shiori AI — Bảng Điều Khiển osu!</title>
     <style>
         :root {
             --bg: #0b0f19;
@@ -147,7 +147,11 @@
             font-size: 0.95rem;
             transition: all 0.2s;
         }
-        button:hover {
+        button:disabled { opacity: .5; cursor: not-allowed; }
+        .warning { color: var(--yellow); }
+        #command-status { overflow-wrap: anywhere; }
+        .header, .badges, .hero-title { flex-wrap: wrap; gap: 10px; }
+        button:hover:enabled {
             background: var(--accent);
             color: #000;
             box-shadow: 0 0 16px var(--accent);
@@ -156,7 +160,7 @@
             border-color: var(--pink);
             color: var(--pink);
         }
-        button.aim-btn:hover {
+        button.aim-btn:hover:enabled {
             background: var(--pink);
             color: #000;
             box-shadow: 0 0 16px var(--pink);
@@ -169,18 +173,34 @@
             color: #fff;
             box-shadow: 0 0 16px var(--red);
         }
+        .report { background: var(--card); border-radius: 14px; padding: 22px; border-left: 3px solid var(--accent); line-height: 1.5; overflow-wrap: anywhere; }
+        .report.demo { border-color: var(--pink); }
+        .report h2 { font-size: 1.18rem; }
+        .report p:not(:empty), .report details, .report form, .report article { margin-top: 12px; }
+        .report summary { color: var(--accent); cursor: pointer; }
+        .report ol { margin: 12px 0 0 22px; }
+        .report li { padding: 4px; }
+        .report .hint, .report small { color: #afbed2; font-size: .92rem; }
+        .report-head, .report form { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+        .report form { justify-content: flex-start; align-items: end; }
+        .report label { display: grid; gap: 5px; font-size: .9rem; }
+        .report input { background: var(--bg); border: 1px solid #495777; border-radius: 8px; padding: 10px; color: inherit; width: 145px; }
+        .report-grid:not(:empty) { margin-top: 16px; display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); }
+        .report-grid div { padding: 12px; background: var(--bg); border-radius: 10px; }
+        .report-grid strong { display: block; font-size: 1.18rem; }
+        .report h3 { font-size: 1rem; color: var(--accent); }
     </style>
 </head>
 <body>
     <div class="header">
         <div class="title">
             <span>🌸</span>
-            <span>SHIORI AI — ĐỒNG HÀNH OSU! ZERO-LATENCY</span>
+            <span>SHIORI AI — ĐỒNG HÀNH OSU!</span>
         </div>
         <div class="badges">
             <div id="status-badge" class="badge">ĐANG TẢI...</div>
-            <div id="mode-badge" class="badge mode">AUTO: STANDARD</div>
-            <div id="tosu-badge" class="badge">Tosu: Checking...</div>
+            <div id="mode-badge" class="badge mode">Chế độ: —</div>
+            <div id="tosu-badge" class="badge">Tosu: Đang kiểm tra</div>
         </div>
     </div>
 
@@ -191,127 +211,310 @@
         <div class="hero-banner">
             <div class="hero-title">
                 <span id="map-title">Đang quét bài hát từ game osu!...</span>
-                <span id="aim-badge" class="badge active">Auto-Aim: BẬT</span>
+                <span id="aim-badge" class="badge">Auto-Aim: —</span>
             </div>
-            <div class="hero-subtitle">
-                Động cơ: TOSU MEMORY READER v4.26.3 • 0ms Perception Latency • Camera/DXCam/OpenCV: ĐÃ LOẠI BỎ
-            </div>
+            <div id="data-status" class="hero-subtitle" role="status">Đang kết nối tới API cục bộ…</div>
         </div>
 
         <div class="thought-box">
             <span style="font-size: 1.6rem;">💭</span>
-            <span id="thought-text">Shiori đang sẵn sàng đồng bộ trực tiếp nhịp game từ bộ nhớ cùng Ba Roshi! ♡</span>
+            <span id="thought-text">Đang chờ dữ liệu phiên chơi…</span>
         </div>
 
         <div class="stats-grid">
             <div class="stat-card">
                 <div class="stat-label">ĐỘ CHÍNH XÁC (ACCURACY)</div>
-                <div id="acc-val" class="stat-value" style="color:var(--green);">100.0%</div>
+                <div id="acc-val" class="stat-value" style="color:var(--green);">—</div>
             </div>
             <div class="stat-card">
                 <div class="stat-label">COMBO HIỆN TẠI</div>
-                <div id="combo-val" class="stat-value" style="color:var(--pink);">0x</div>
+                <div id="combo-val" class="stat-value" style="color:var(--pink);">—</div>
             </div>
             <div class="stat-card">
                 <div class="stat-label">THỜI GIAN BÀI HÁT (AUDIO CLOCK)</div>
-                <div id="time-val" class="stat-value" style="color:var(--accent);">00:00.0</div>
+                <div id="time-val" class="stat-value" style="color:var(--accent);">—</div>
             </div>
             <div class="stat-card">
                 <div class="stat-label">TỰ ĐỘNG NGẮM (AUTO-AIM)</div>
-                <div id="aim-val" class="stat-value" style="color:var(--yellow);">BẬT (Chuẩn xác)</div>
+                <div id="aim-val" class="stat-value" style="color:var(--yellow);">—</div>
             </div>
         </div>
 
         <div class="controls">
-            <button onclick="sendCommand('play')">▶ Bắt Đầu Chơi (Play)</button>
+            <button id="play-button" disabled onclick="sendCommand('play')">▶ Bắt Đầu Chơi (Play)</button>
             <button class="stop" onclick="sendCommand('stop')">⏹ Dừng An Toàn (Stop)</button>
-            <button class="aim-btn" onclick="toggleAutoAim()">🎯 Bật/Tắt Tự Động Ngắm (Auto-Aim)</button>
+            <button class="aim-btn" id="aim-button" disabled onclick="sendCommand('aim', currentAutoAim ? 'off' : 'on')">🎯 Bật/Tắt Tự Động Ngắm (Auto-Aim)</button>
         </div>
+        <div id="command-status" role="status"></div>
+        <section class="report" aria-labelledby="coach-title">
+            <div class="report-head">
+                <h2 id="coach-title">Nhận xét sau bài</h2>
+                <button id="refresh-coaching" type="button">Tải lại lịch sử</button>
+            </div>
+            <p class="hint">Chỉ dùng phiên quan sát đã xác minh và lưu trên máy. Dấu âm là sớm, dấu dương là trễ.</p>
+            <p id="coach-status" role="status">Đang đọc lịch sử…</p>
+            <div id="coach-content" hidden>
+                <div id="coach-metrics" class="report-grid"></div>
+                <p id="comparison"></p>
+                <div id="suggestions"></div>
+                <details>
+                    <summary>Phiên quan sát gần đây</summary>
+                    <ol id="observed-history"></ol>
+                </details>
+            </div>
+        </section>
+        <section class="report demo" aria-labelledby="demo-title">
+            <h2 id="demo-title">Mô phỏng ngoại tuyến</h2>
+            <p class="hint">Dữ liệu tổng hợp để thử báo cáo. Cùng cấu hình cho cùng kết quả. Không ghi vào lịch sử người chơi.</p>
+            <form id="demo-form">
+                <label>Seed<input id="demo-seed" type="number" required min="0" max="2147483647" value="42"></label>
+                <label>Số nốt<input id="demo-notes" type="number" required min="1" max="500" value="100"></label>
+                <label>Ngắt sau số nốt<input id="demo-stop" type="number" min="0" max="499" placeholder="Tùy chọn"></label>
+                <button id="demo-run" type="submit">Tạo mẫu</button>
+            </form>
+            <p id="demo-status" role="status"></p>
+            <div class="report-grid" id="demo-metrics"></div>
+        </section>
     </div>
 
     <script>
-        let currentAutoAim = true;
+        const byId = id => document.getElementById(id);
+        const pollMs = 350;
+        const timeoutMs = 3000;
+        let currentAutoAim = null;
 
-        async function fetchState() {
-            try {
-                const res = await fetch('/api/osu/status');
-                if (!res.ok) return;
-                const data = await res.json();
+        const metric = (n, unit = '') => Number.isFinite(n) ? n.toFixed(1) + unit : '—';
+        const ms = n => metric(n, ' ms');
 
-                const statusBadge = document.getElementById('status-badge');
-                if (data.is_running) {
-                    statusBadge.innerText = '● ĐANG CHƠI';
-                    statusBadge.className = 'badge active';
-                } else {
-                    statusBadge.innerText = '○ SẴN SÀNG';
-                    statusBadge.className = 'badge';
-                }
-
-                const tosuBadge = document.getElementById('tosu-badge');
-                if (data.tosu_connected) {
-                    tosuBadge.innerText = 'Tosu: CONNECTED (0ms)';
-                    tosuBadge.className = 'badge active';
-                } else {
-                    tosuBadge.innerText = 'Tosu: WAITING...';
-                    tosuBadge.className = 'badge';
-                }
-
-                const rawMode = (data.mode || 'standard').toUpperCase();
-                document.getElementById('mode-badge').innerText = `AUTO: ${rawMode}`;
-
-                document.getElementById('acc-val').innerText = `${(data.accuracy || 100).toFixed(1)}%`;
-                document.getElementById('combo-val').innerText = `${data.combo || 0}x`;
-
-                currentAutoAim = (data.auto_aim_enabled !== false);
-                document.getElementById('aim-val').innerText = currentAutoAim ? 'BẬT (Shiori-Aim)' : 'TẮT (Ba tự ngắm)';
-                document.getElementById('aim-badge').innerText = `Auto-Aim: ${currentAutoAim ? 'BẬT' : 'TẮT'}`;
-                document.getElementById('aim-badge').className = currentAutoAim ? 'badge active' : 'badge';
-
-                const snap = data.tosu_snapshot || {};
-                const songMs = snap.time_ms || 0;
-                const sec = Math.max(0, Math.floor(songMs / 1000));
-                const mins = Math.floor(sec / 60);
-                const remSec = sec % 60;
-                const msFrac = Math.floor((songMs % 1000) / 100);
-                document.getElementById('time-val').innerText = `${String(mins).padStart(2, '0')}:${String(remSec).padStart(2, '0')}.${msFrac}`;
-
-                document.getElementById('map-title').innerText = data.beatmap_title || snap.map_file_path || 'Chưa chọn bài hát (Mở osu! lên nha Ba)';
-
-                if (data.last_thought) {
-                    document.getElementById('thought-text').innerText = data.last_thought;
-                }
-            } catch (e) {}
+        function makeElement(tag, text) {
+            const node = document.createElement(tag);
+            node.textContent = text;
+            return node;
         }
 
-        setInterval(fetchState, 350);
-        fetchState();
+        function showMetrics(id, entries) {
+            byId(id).replaceChildren(...entries.map(([name, value]) => {
+                const cell = document.createElement('div');
+                cell.append(makeElement('small', name), makeElement('strong', value));
+                return cell;
+            }));
+        }
 
-        async function toggleAutoAim() {
+        function renderCoaching(data) {
+            const status = byId('coach-status');
+            byId('coach-content').hidden = true;
+            if (data.status === 'playing') {
+                status.textContent = 'Nhận xét sẽ hiện khi bài kết thúc.';
+                return;
+            }
+            if (data.source !== 'observed' || !data.history?.length) {
+                status.textContent = 'Chưa có phiên quan sát đã xác minh trên máy.';
+                return;
+            }
+            const report = data.report;
+            const latest = data.history[0];
+            const label = row => [row.timestamp, row.beatmap_title || row.session_id, row.mode, metric(row.accuracy, '%')].filter(Boolean).join(' · ');
+            status.textContent = 'Lượt đã lưu mới nhất · ' + label(latest);
+            byId('observed-history').replaceChildren(...data.history.map(row => makeElement('li', label(row))));
+            byId('suggestions').replaceChildren();
+            byId('coach-metrics').replaceChildren();
+            byId('comparison').textContent = report?.reason || 'Chưa đủ dữ liệu để đánh giá.';
+            if (report?.status === 'ok') {
+                const m = report.metrics;
+                showMetrics('coach-metrics', [
+                    ['Số mẫu timing', report.sample_count], ['Lệch trung bình', ms(m.bias_ms)],
+                    ['Sai số tuyệt đối TB', ms(m.mae_ms)], ['Phân vị 95% sai số', ms(m.p95_abs_ms)]
+                ]);
+                const c = report.comparison;
+                byId('comparison').textContent = c?.status === 'ok'
+                    ? 'Thay đổi sai số tuyệt đối trung bình so với lượt ' + c.session_id + ' cùng điều kiện · ' + ms(c.delta.mae_ms)
+                    : c?.reason || 'Chưa có lượt cùng điều kiện để so sánh.';
+                for (const tip of report.suggestions || []) {
+                    const item = document.createElement('article');
+                    item.append(makeElement('h3', tip.title), makeElement('div', tip.action), makeElement('small', tip.evidence));
+                    byId('suggestions').append(item);
+                }
+            }
+            byId('coach-content').hidden = false;
+        }
+
+        async function requestReport(url, options = {}) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 8000);
             try {
-                const nextState = !currentAutoAim;
-                await fetch('/api/osu/command', {
-                    method: 'POST',
-                    headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({command: 'aim', args: nextState ? 'on' : 'off'})
+                const response = await fetch('/api/osu/' + url, {cache: 'no-store', ...options, signal: controller.signal});
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                return await response.json();
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+
+        let coachingRequest = 0;
+        let wasPlaying = null;
+        async function loadCoaching() {
+            const request = ++coachingRequest;
+            byId('refresh-coaching').disabled = true;
+            byId('coach-content').hidden = true;
+            byId('coach-status').textContent = 'Đang đọc lịch sử…';
+            try {
+                const data = await requestReport('coaching');
+                if (request === coachingRequest) renderCoaching(data);
+            } catch (error) {
+                if (request === coachingRequest) byId('coach-status').textContent = 'Không thể đọc lịch sử. Hãy tải lại.';
+            } finally {
+                if (request === coachingRequest) byId('refresh-coaching').disabled = false;
+            }
+        }
+
+        function updateCoaching(playing) {
+            if (playing === wasPlaying) return;
+            wasPlaying = playing;
+            if (playing) {
+                ++coachingRequest;
+                byId('refresh-coaching').disabled = true;
+                renderCoaching({status: 'playing'});
+            } else {
+                loadCoaching();
+            }
+        }
+
+        byId('refresh-coaching').addEventListener('click', loadCoaching);
+        byId('demo-form').addEventListener('submit', async event => {
+            event.preventDefault();
+            const seed = byId('demo-seed').valueAsNumber;
+            const notes = byId('demo-notes').valueAsNumber;
+            const interrupt_at = byId('demo-stop').value === '' ? null : byId('demo-stop').valueAsNumber;
+            const status = byId('demo-status');
+            byId('demo-metrics').replaceChildren();
+            if (interrupt_at !== null && interrupt_at >= notes) {
+                status.textContent = 'Vị trí ngắt phải nhỏ hơn số nốt.';
+                return;
+            }
+            status.textContent = 'Đang tạo dữ liệu tổng hợp…';
+            byId('demo-run').disabled = true;
+            try {
+                const data = await requestReport('simulation', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({seed, notes, interrupt_at})
                 });
-                fetchState();
-            } catch (e) {
-                alert('Lỗi cập nhật Auto-Aim: ' + e);
+                if (data.source !== 'simulated') throw new Error('Nguồn không hợp lệ');
+                const m = data.metrics;
+                status.textContent = 'Mô phỏng · Seed ' + seed + ' · ' + m.processed_notes + '/' + notes + ' nốt'
+                    + (m.interrupted ? ' · Đã ngắt' : ' · Hoàn tất');
+                showMetrics('demo-metrics', [
+                    ['Độ chính xác', metric(m.accuracy, '%')], ['Miss', m.misses], ['Thiếu mẫu', m.missing_samples],
+                    ['Lệch trung bình', ms(m.mean_error_ms)], ['UR', metric(m.unstable_rate)], ['Combo cao nhất', m.max_combo]
+                ]);
+            } catch (error) {
+                status.textContent = 'Không tạo được mẫu. Kiểm tra cấu hình và kết nối API.';
+            } finally {
+                byId('demo-run').disabled = false;
+            }
+        });
+
+        function badge(id, label, active = false) {
+            byId(id).textContent = label;
+            byId(id).className = active ? 'badge active' : 'badge';
+        }
+
+        function clearTelemetry(reason) {
+            byId('data-status').classList.add('warning');
+            byId('data-status').textContent = reason;
+            byId('map-title').textContent = 'Chưa có dữ liệu mới';
+            byId('thought-text').textContent = 'Đang chờ đồng bộ…';
+            for (const id of ['acc-val', 'combo-val', 'time-val']) byId(id).textContent = '—';
+        }
+
+        function songTime(ms) {
+            if (!Number.isFinite(ms)) return '—';
+            const tenths = Math.floor(Math.max(0, ms) / 100);
+            const pad = value => String(value).padStart(2, '0');
+            return pad(Math.floor(tenths / 600)) + ':' + pad(Math.floor(tenths / 10) % 60) + '.' + tenths % 10;
+        }
+
+        function renderState(data) {
+            const snap = data.tosu_snapshot || {};
+            const connected = snap.connected ?? data.tosu_connected;
+            const stale = snap.stale === true;
+            if (!stale && connected) updateCoaching(Boolean(snap.is_playing));
+            else if (wasPlaying === null) updateCoaching(false);
+            const observing = data.execution_mode === 'observe';
+            badge('status-badge', observing ? 'CHỈ QUAN SÁT' : data.is_running ? 'ĐANG CHẠY' : 'ĐÃ DỪNG', data.is_running);
+            byId('mode-badge').textContent = 'Chế độ: ' + (data.mode || snap.mode || '—').toUpperCase();
+            currentAutoAim = typeof data.auto_aim_enabled === 'boolean' ? data.auto_aim_enabled : null;
+            const aimLabel = currentAutoAim === null ? '—' : currentAutoAim ? 'BẬT' : 'TẮT';
+            byId('aim-val').textContent = aimLabel;
+            badge('aim-badge', 'Auto-Aim: ' + aimLabel, currentAutoAim);
+            byId('play-button').disabled = observing || data.is_running || !connected || stale;
+            byId('aim-button').disabled = observing || currentAutoAim === null || !connected || stale;
+            if (!connected || stale) {
+                badge('tosu-badge', stale ? 'Tosu: Dữ liệu cũ' : 'Tosu: Mất kết nối');
+                clearTelemetry(stale ? 'Dữ liệu Tosu đã cũ. Đang chờ mẫu mới…' : 'Chưa nhận được kết nối Tosu.');
+                return;
+            }
+            badge('tosu-badge', 'Tosu: Đã kết nối', true);
+            byId('data-status').classList.remove('warning');
+            byId('data-status').textContent = 'API cập nhật lúc ' + new Date().toLocaleTimeString('vi-VN')
+                + (Number.isFinite(snap.age_ms) ? ' · Tuổi mẫu Tosu ' + Math.round(snap.age_ms) + ' ms' : '');
+            const hasAccuracy = snap.accuracy_available ?? (!snap.hits || Object.values(snap.hits).some(count => count > 0));
+            byId('acc-val').textContent = hasAccuracy && Number.isFinite(snap.accuracy) ? snap.accuracy.toFixed(1) + '%' : '—';
+            byId('combo-val').textContent = Number.isFinite(snap.combo) ? snap.combo + 'x' : '—';
+            byId('time-val').textContent = songTime(snap.time_ms);
+            byId('map-title').textContent = snap.beatmap_title || data.beatmap_title || 'Chưa chọn bài hát';
+            byId('thought-text').textContent = data.last_thought || 'Đang chờ phản hồi…';
+        }
+
+        async function fetchState() {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), timeoutMs);
+            try {
+                const res = await fetch('/api/osu/status', {cache: 'no-store', signal: controller.signal});
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                renderState(await res.json());
+            } catch (error) {
+                badge('status-badge', 'API GIÁN ĐOẠN');
+                badge('tosu-badge', 'Tosu: Chưa rõ');
+                badge('aim-badge', 'Auto-Aim: —');
+                byId('aim-val').textContent = '—';
+                byId('mode-badge').textContent = 'Chế độ: —';
+                byId('play-button').disabled = byId('aim-button').disabled = true;
+                const reason = error.name === 'AbortError' ? 'quá thời gian chờ' : error.message;
+                clearTelemetry('Không cập nhật được trạng thái (' + reason + '). Đang thử lại…');
+            } finally {
+                clearTimeout(timer);
+                setTimeout(fetchState, pollMs);
             }
         }
 
         async function sendCommand(cmd, args = '') {
+            const output = byId('command-status');
+            output.classList.remove('warning');
+            output.textContent = 'Đang gửi lệnh ' + cmd + '…';
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 8000);
             try {
-                await fetch('/api/osu/command', {
+                const res = await fetch('/api/osu/command', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
-                    body: JSON.stringify({command: cmd, args: args})
+                    body: JSON.stringify({command: cmd, args}),
+                    signal: controller.signal
                 });
-                fetchState();
-            } catch (e) {
-                alert('Lỗi gửi lệnh: ' + e);
+                const result = await res.json().catch(() => ({}));
+                if (!res.ok || result.success !== true) {
+                    throw new Error(result.message || result.detail || (res.ok ? 'Phản hồi không hợp lệ' : 'HTTP ' + res.status));
+                }
+                output.textContent = result.message || 'Đã thực hiện lệnh ' + cmd;
+            } catch (error) {
+                output.classList.add('warning');
+                const reason = error.name === 'AbortError' ? 'Hết thời gian chờ, chưa xác nhận kết quả' : error.message;
+                output.textContent = 'Lệnh ' + cmd + ' · ' + reason;
+            } finally {
+                clearTimeout(timer);
             }
         }
+
+        fetchState();
     </script>
 </body>
 </html>

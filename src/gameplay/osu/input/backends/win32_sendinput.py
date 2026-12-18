@@ -134,9 +134,12 @@ class Win32SendInputBackend(BaseInputBackend):
 
         self._active_keys: Set[str] = set()
         self._active_mouse_buttons: Set[str] = set()
+        self._held_hwnd: Optional[int] = None
+        self._pending_release: bool = False
         self._cached_osu_hwnd: Optional[int] = None
         self._last_hwnd_check: float = 0.0
         self._last_shiori_cursor_pos: Optional[Tuple[int, int]] = None
+        self._prev_shiori_cursor_pos: Optional[Tuple[int, int]] = None
         self._human_override_until_s: float = 0.0
         self._last_move_time_s: float = 0.0
         self._was_osu_active: bool = True
@@ -187,58 +190,61 @@ class Win32SendInputBackend(BaseInputBackend):
         return None
 
     def _is_osu_active(self, osu_hwnd: Optional[int]) -> bool:
-        """Check if osu! is alive, not minimized, and actively focused (or Shiori GUI focused)."""
+        """Never activate a window or trust a missing/unrelated foreground HWND."""
         try:
-            desk = self._user32.OpenInputDesktop(0, False, 0x01FF)
-            if desk:
-                self._user32.SetThreadDesktop(desk)
+            return bool(
+                osu_hwnd
+                and self._user32.IsWindow(osu_hwnd)
+                and not self._user32.IsIconic(osu_hwnd)
+                and self._user32.GetForegroundWindow() == osu_hwnd
+            )
         except Exception:
-            pass
-
-        if not osu_hwnd or not self._user32.IsWindow(osu_hwnd):
             return False
 
-        if self._user32.IsIconic(osu_hwnd):
-            from src.gameplay.osu.perception.capture import focus_osu_window
-            focus_osu_window()
+    def is_target_foreground(self) -> bool:
+        """Probe the input target without activating it."""
+        try:
+            return self._is_osu_active(self._get_osu_hwnd())
+        except Exception:
+            return False
 
-        fore_hwnd = self._user32.GetForegroundWindow()
-        if not fore_hwnd or fore_hwnd == osu_hwnd:
-            return True
+    def _clear_dead_held_window(self) -> None:
+        """Drop stale held-input locks if the previously owned window no longer exists."""
+        if self._held_hwnd and not self._user32.IsWindow(self._held_hwnd):
+            self._active_keys.clear()
+            self._active_mouse_buttons.clear()
+            self._pending_release = False
+            self._held_hwnd = None
 
-        fore_pid = wintypes.DWORD()
-        self._user32.GetWindowThreadProcessId(fore_hwnd, ctypes.byref(fore_pid))
-        osu_pid = wintypes.DWORD()
-        self._user32.GetWindowThreadProcessId(osu_hwnd, ctypes.byref(osu_pid))
-        if fore_pid.value == osu_pid.value:
-            return True
+    def _can_press(self, osu_hwnd: Optional[int]) -> bool:
+        """Block new input while a prior held input still needs safe release."""
+        self._clear_dead_held_window()
+        owns_input = bool(self._active_keys or self._active_mouse_buttons)
+        return (
+            not self._pending_release
+            and (not owns_input or self._held_hwnd == osu_hwnd)
+            and self._is_osu_active(osu_hwnd)
+        )
 
-        buf = ctypes.create_unicode_buffer(256)
-        self._user32.GetWindowTextW(fore_hwnd, buf, 256)
-        title_lower = buf.value.lower()
-        # TUYỆT ĐỐI KHÔNG cướp chuột/bàn phím/focus khi Ba Roshi không ở trong màn chơi thực tế!
-        from src.gameplay.osu.integrations.tosu_client import tosu_client
-        if getattr(tosu_client, "is_playing", False):
-            now = time.time()
-            if now >= self._human_override_until_s and (now - getattr(self, "_last_auto_focus_time", 0.0)) > 0.45:
-                self._last_auto_focus_time = now
-                from src.gameplay.osu.perception.capture import focus_osu_window
-                if focus_osu_window():
-                    return True
-            if "shiori" in title_lower:
-                return True
-
-        return False
+    def _release_target(self, active: set, name: str) -> Optional[int]:
+        """Use only the same foreground window that received this owned press."""
+        if name not in active:
+            return None
+        hwnd = self._held_hwnd
+        if not self._is_osu_active(hwnd):
+            self._pending_release = True
+            return None
+        return hwnd
 
     def move_cursor(self, screen_x: int, screen_y: int) -> bool:
         """
         Move OS cursor to absolute desktop screen coordinate.
         Safety features:
         1. Only moves when osu! is alive and visible (not minimized).
-        2. Process check: Only moves when active foreground window is osu! or Shiori companion GUI.
+        2. Requires the exact osu! window to stay in the foreground.
         3. Deadman's Switch: If the human user moves the mouse (>35px), immediately yields for 1.5s.
         4. Rate-limited to max 250Hz (~4ms) to prevent violent 2000Hz jitter.
-        Triple-dispatch: SetCursorPos + SendInput (MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE) + PostMessageW(WM_MOUSEMOVE).
+        Checks focus immediately before each existing move operation.
         """
         if screen_x is None or screen_y is None:
             return False
@@ -259,7 +265,7 @@ class Win32SendInputBackend(BaseInputBackend):
 
         # 1. Check if osu! window is alive and is active
         osu_hwnd = self._get_osu_hwnd()
-        if not self._is_osu_active(osu_hwnd):
+        if not self._can_press(osu_hwnd):
             self._was_osu_active = False
             return False
 
@@ -289,6 +295,12 @@ class Win32SendInputBackend(BaseInputBackend):
                     dx = curr_pt[0] - self._last_shiori_cursor_pos[0]
                     dy = curr_pt[1] - self._last_shiori_cursor_pos[1]
                     is_human_move = (dx * dx + dy * dy) > (160.0 * 160.0)
+                    # Ignore 1-frame OS GetCursorPos lag right after a large jump
+                    if is_human_move and self._prev_shiori_cursor_pos is not None and (now_s - self._last_move_time_s) < 0.02:
+                        pdx = curr_pt[0] - self._prev_shiori_cursor_pos[0]
+                        pdy = curr_pt[1] - self._prev_shiori_cursor_pos[1]
+                        if (pdx * pdx + pdy * pdy) <= (25.0 * 25.0):
+                            is_human_move = False
 
                 if is_corner_escape or is_human_move:
                     logger.warning(
@@ -302,7 +314,10 @@ class Win32SendInputBackend(BaseInputBackend):
 
         self._last_move_time_s = now_s
 
-        # 3. Direct hardware cursor position set (0ms latency, exact pixel precision, 0 queue flood)
+        # Focus may have changed while reading the physical cursor.
+        if not self._can_press(osu_hwnd):
+            self._was_osu_active = False
+            return False
         res = bool(self._user32.SetCursorPos(int(screen_x), int(screen_y)))
 
         # Also inject into Windows raw input event stream with Virtual Desktop normalization (eliminating multi-monitor jitter)
@@ -328,10 +343,14 @@ class Win32SendInputBackend(BaseInputBackend):
             inp.union.mi.dwFlags = flags
             inp.union.mi.time = 0
             inp.union.mi.dwExtraInfo = 0xFFFFFFFF
+            if not self._can_press(osu_hwnd):
+                self._was_osu_active = False
+                return False
             self._user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
         except Exception:
             pass
 
+        self._prev_shiori_cursor_pos = self._last_shiori_cursor_pos
         self._last_shiori_cursor_pos = (int(screen_x), int(screen_y))
         return res
 
@@ -339,7 +358,7 @@ class Win32SendInputBackend(BaseInputBackend):
         """Press down a mouse button ('left' or 'right') via hardware SendInput."""
         button = button.lower()
         osu_hwnd = self._get_osu_hwnd()
-        if not self._is_osu_active(osu_hwnd):
+        if not self._can_press(osu_hwnd):
             return False
 
         flag = MOUSEEVENTF_LEFTDOWN if button == "left" else MOUSEEVENTF_RIGHTDOWN
@@ -352,14 +371,19 @@ class Win32SendInputBackend(BaseInputBackend):
         inp.union.mi.time = 0
         inp.union.mi.dwExtraInfo = 0xFFFFFFFF
 
+        if not self._can_press(osu_hwnd):
+            return False
         res = self._user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
         if res == 1:
+            self._held_hwnd = osu_hwnd
             self._active_mouse_buttons.add(button)
         return res == 1
 
     def mouse_up(self, button: str = "left") -> bool:
         """Release a mouse button ('left' or 'right') via hardware SendInput."""
         button = button.lower()
+        if not self._release_target(self._active_mouse_buttons, button):
+            return False
         flag = MOUSEEVENTF_LEFTUP if button == "left" else MOUSEEVENTF_RIGHTUP
 
         inp = INPUT()
@@ -370,9 +394,13 @@ class Win32SendInputBackend(BaseInputBackend):
         inp.union.mi.time = 0
         inp.union.mi.dwExtraInfo = 0xFFFFFFFF
 
+        if not self._release_target(self._active_mouse_buttons, button):
+            return False
         res = self._user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-        if button in self._active_mouse_buttons:
-            self._active_mouse_buttons.remove(button)
+        if res == 1:
+            self._active_mouse_buttons.discard(button)
+        else:
+            self._pending_release = True
         return res == 1
 
     def key_down(self, key: str) -> bool:
@@ -383,7 +411,7 @@ class Win32SendInputBackend(BaseInputBackend):
             return False
 
         osu_hwnd = self._get_osu_hwnd()
-        if not self._is_osu_active(osu_hwnd):
+        if not self._can_press(osu_hwnd):
             return False
 
         scan = self._user32.MapVirtualKeyW(vk, 0)
@@ -399,15 +427,18 @@ class Win32SendInputBackend(BaseInputBackend):
         inp.union.ki.time = 0
         inp.union.ki.dwExtraInfo = 0xFFFFFFFF  # Bypass UniKeyNT / EVKey Vietnamese IME WH_KEYBOARD_LL hooks
 
+        if not self._can_press(osu_hwnd):
+            return False
         res = self._user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
         if res == 1:
+            self._held_hwnd = osu_hwnd
             self._active_keys.add(key)
         return res == 1
 
     def key_up(self, key: str) -> bool:
         key = key.lower()
         vk = VK_MAP.get(key)
-        if vk is None:
+        if vk is None or not self._release_target(self._active_keys, key):
             return False
 
         scan = self._user32.MapVirtualKeyW(vk, 0)
@@ -423,25 +454,32 @@ class Win32SendInputBackend(BaseInputBackend):
         inp.union.ki.time = 0
         inp.union.ki.dwExtraInfo = 0xFFFFFFFF  # Bypass UniKeyNT / EVKey Vietnamese IME WH_KEYBOARD_LL hooks
 
+        if not self._release_target(self._active_keys, key):
+            return False
         res = self._user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT))
-        if key in self._active_keys:
-            self._active_keys.remove(key)
+        if res == 1:
+            self._active_keys.discard(key)
+        else:
+            self._pending_release = True
         return res == 1
 
+    @property
+    def has_pending_release(self) -> bool:
+        return self._pending_release
+
     def release_all(self) -> None:
-        """Emergency release of any stuck or currently pressed keys and mouse buttons."""
-        # CHỈ nhả các phím và nút chuột mà Shiori ĐANG THỰC SỰ GIỮ! Tuyệt đối không bắn KEYUP/MOUSEUP mù gây cướp chuột/phím của Ba!
-        keys_to_release = list(self._active_keys)
-        for key in keys_to_release:
+        """Keep ownership of blocked releases until the same window is foreground."""
+        self._clear_dead_held_window()
+        for key in tuple(self._active_keys):
             self.key_up(key)
-        self._active_keys.clear()
+        for button in tuple(self._active_mouse_buttons):
+            self.mouse_up(button)
+        self._pending_release = bool(self._active_keys or self._active_mouse_buttons)
+        if not self._pending_release:
+            self._held_hwnd = None
 
-        buttons_to_release = list(self._active_mouse_buttons)
-        for btn in buttons_to_release:
-            self.mouse_up(btn)
-        self._active_mouse_buttons.clear()
-
-        # Reset cursor history and override cooldown so new sessions don't false-trigger deadman switch
         self._last_shiori_cursor_pos = None
+        self._prev_shiori_cursor_pos = None
         self._human_override_until_s = 0.0
         self._last_move_time_s = 0.0
+        self._was_osu_active = False

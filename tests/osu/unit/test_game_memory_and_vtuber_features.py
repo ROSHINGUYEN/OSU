@@ -32,6 +32,8 @@ def test_game_memory_logging_and_analysis():
         # Log 3 sessions: 1 pass, 1 fail, 1 quit
         memory.log_session({
             "session_id": "sess_1",
+            "schema_version": 2, "source": "observed", "provenance": "observed", "verified": True,
+            "hits": {"300": 250, "miss": 0}, "timing_errors": [6.0],
             "beatmap_id": 12345,
             "beatmap_title": "Test Song [Insane]",
             "mode": "taiko",
@@ -45,6 +47,8 @@ def test_game_memory_logging_and_analysis():
         })
         memory.log_session({
             "session_id": "sess_2",
+            "schema_version": 2, "source": "observed", "provenance": "observed", "verified": True,
+            "hits": {"300": 36, "miss": 4}, "timing_errors": [8.0],
             "beatmap_id": 12345,
             "beatmap_title": "Test Song [Insane]",
             "mode": "taiko",
@@ -97,6 +101,9 @@ def test_game_memory_self_tuning_application():
         # Record a run with chronic late hitting (+10ms late)
         memory.log_session({
             "beatmap_id": 5555,
+            "session_id": "late-run",
+            "schema_version": 2, "source": "observed", "provenance": "observed", "verified": True,
+            "hits": {"300": 12, "miss": 4}, "timing_errors": [10.0],
             "mode": "taiko",
             "result": "fail",
             "avg_timing_error_ms": 10.0,

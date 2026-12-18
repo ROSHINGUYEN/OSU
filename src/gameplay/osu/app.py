@@ -11,8 +11,10 @@ import re
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
+from uuid import uuid4
 
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     try:
@@ -36,6 +38,7 @@ from src.gameplay.osu.core.state_store import (
     state_store,
 )
 from src.gameplay.osu.evaluation.feedback import (
+    ObservationSource,
     FeedbackEvaluator,
     feedback_evaluator,
 )
@@ -157,6 +160,11 @@ class OsuGameplayApp:
         self._active_beatmap_id: int = -1
         self.enable_vtuber_bridge: bool = True
         self._session_id: str = "session_01"
+        self._play_identity: Dict[str, Any] = {}
+        self._play_summary: Optional[Dict[str, Any]] = None
+        self._simulated_timings: list[float] = []
+        self._play_started = False
+        self._play_map_key = ""
         self._current_session_start_time: float = 0.0
         self._session_result_logged: bool = False
         self._reported_fail: bool = False
@@ -342,81 +350,50 @@ class OsuGameplayApp:
             return False
 
     def _log_session_to_memory(self, result: str = "pass", failure_reason: str = "normal_exit") -> None:
-        """Write session summary to persistent Game Memory JSONL."""
-        if getattr(self, "_session_result_logged", False):
+        """Freeze the play once. Retrying a failed history append must not duplicate telemetry."""
+        if self._session_result_logged:
             return
-        self._session_result_logged = True
-
         try:
-            b_meta = getattr(self._active_beatmap, "metadata", None)
-            title = state_store.beatmap.title or (getattr(b_meta, "title", "osu! Session") if b_meta else "osu! Session")
-            artist = state_store.beatmap.artist or (getattr(b_meta, "artist", "Various Artists") if b_meta else "Various Artists")
-            version = getattr(b_meta, "version", "Normal") if b_meta else "Normal"
-            bm_id = int(getattr(b_meta, "beatmap_id", 0) or getattr(tosu_client, "beatmap_id", 0) or 0)
-            mode_str = state_store.mode.mode.value if state_store.mode.mode != GameMode.UNKNOWN else "standard"
-
-            # Extract metrics with Tosu memory priority if connected
-            tosu_hits_count = (tosu_client.hits_300 + tosu_client.hits_100 + tosu_client.hits_50 + tosu_client.hits_miss) if tosu_client.is_connected else 0
-            if tosu_client.is_connected and tosu_hits_count > 0:
-                acc_val = tosu_client.accuracy
-                combo_val = tosu_client.current_combo
-                max_combo_val = tosu_client.max_combo
-                miss_val = tosu_client.hits_miss
-                hits_val = {
-                    "300": tosu_client.hits_300,
-                    "100": tosu_client.hits_100,
-                    "50": tosu_client.hits_50,
-                    "miss": tosu_client.hits_miss,
+            if self._play_summary is None:
+                metrics = self.feedback.metrics
+                source = self.feedback.provenance.value
+                if source == "unknown":
+                    source = self._play_identity.get("source", "unknown")
+                if source == "observed":
+                    errors = list(self.feedback.verified_timing_errors_ms)
+                elif source == "simulated":
+                    errors = list(self._simulated_timings)
+                else:
+                    errors = list(metrics.timing_errors_ms)
+                # Read the play's own last snapshot. The polling client may already
+                # describe the next map, or have disconnected before finalization.
+                self._play_summary = {
+                    **self._play_identity,
+                    "schema_version": 2,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "session_id": self._session_id,
+                    "result": result,
+                    "failure_reason": failure_reason,
+                    "accuracy": metrics.accuracy if metrics.total_hits else None,
+                    "combo": metrics.current_combo,
+                    "max_combo": metrics.max_combo,
+                    "miss_count": metrics.count_miss,
+                    "hits": {key: metrics.hits[key] for key in ("300", "100", "50", "miss")},
+                    "source": source,
+                    "provenance": source,
+                    "verified": False,  # This controller can dispatch input. Only the observer verifies human sessions.
+                    "timing_errors": errors,
+                    "duration_s": max(0.0, time.time() - self._current_session_start_time),
+                    "tuning_applied": {
+                        "system_latency_ms": timing_calibrator.system_latency_ms,
+                        "baseline_hardware_offset_ms": timing_calibrator.baseline_hardware_offset_ms,
+                        "adaptive_offset_ms": timing_calibrator.adaptive_offset_ms,
+                        "total_lead_time_ms": timing_calibrator.total_lead_time_ms,
+                        "stale_actions_rejected": self.queue.stale_rejected_count,
+                    },
                 }
-            else:
-                acc_val = self.feedback.metrics.accuracy
-                combo_val = self.feedback.metrics.current_combo
-                max_combo_val = self.feedback.metrics.max_combo
-                miss_val = self.feedback.metrics.count_miss
-                hits_val = dict(self.feedback.metrics.hits if hasattr(self.feedback.metrics, "hits") else {"300": self.feedback.metrics.count_300, "100": self.feedback.metrics.count_100, "50": self.feedback.metrics.count_50, "miss": self.feedback.metrics.count_miss})
-
-            timing_errors = list(self.feedback.metrics.timing_errors_ms)
-            avg_err = self.feedback.metrics.timing_error_mean
-            variance_err = self.feedback.metrics.timing_error_variance
-            provenance_val = self.feedback.provenance.value if hasattr(self.feedback, "provenance") else "observed"
-
-            tuning_dict = {
-                "system_latency_ms": timing_calibrator.system_latency_ms,
-                "baseline_hardware_offset_ms": timing_calibrator.baseline_hardware_offset_ms,
-                "adaptive_offset_ms": timing_calibrator.adaptive_offset_ms,
-                "total_lead_time_ms": timing_calibrator.total_lead_time_ms,
-                "stale_actions_rejected": self.queue.stale_rejected_count,
-            }
-
-            duration_s = max(0.1, time.time() - getattr(self, "_current_session_start_time", time.time()))
-            is_stream_heavy = False
-            if self._active_beatmap and getattr(self._active_beatmap, "hit_objects", None):
-                hos = self._active_beatmap.hit_objects
-                short_gaps = sum(1 for i in range(1, len(hos)) if 0.0 < (hos[i].time_ms - hos[i - 1].time_ms) <= 115.0)
-                is_stream_heavy = len(hos) >= 20 and (short_gaps / max(1, len(hos) - 1)) >= 0.25
-
-            osu_game_memory.log_session({
-                "session_id": getattr(self, "_session_id", "session_01"),
-                "beatmap_id": bm_id,
-                "beatmap_title": title,
-                "artist": artist,
-                "version": version,
-                "mode": mode_str,
-                "result": result,
-                "accuracy": acc_val,
-                "combo": combo_val,
-                "max_combo": max_combo_val,
-                "miss_count": miss_val,
-                "hits": hits_val,
-                "avg_timing_error_ms": avg_err,
-                "timing_error_variance": variance_err,
-                "provenance": provenance_val,
-                "timing_errors": timing_errors,
-                "failure_reason": failure_reason,
-                "duration_s": duration_s,
-                "is_stream_heavy": is_stream_heavy,
-                "tuning_applied": tuning_dict,
-            })
+                self.telemetry.log_event("play_summary", self._play_summary)
+            self._session_result_logged = osu_game_memory.log_session(self._play_summary) is not False
         except Exception as e:
             logger.warning(f"Could not log session to game memory: {e}")
 
@@ -801,12 +778,6 @@ class OsuGameplayApp:
 
         is_live_backend = not getattr(getattr(self, "controller", None), "backend", None).__class__.__name__.startswith("Mock") and "PYTEST_CURRENT_TEST" not in os.environ
         if is_live_backend:
-            # Bring osu! game window to foreground focus so SendInput targets the game
-            try:
-                osu_capture.focus_osu_window()
-            except Exception as e:
-                logger.debug(f"Could not focus osu! window on start: {e}")
-
             # Ensure Live2D bridge worker is active
             try:
                 osu_vts_bridge.start()
@@ -829,10 +800,19 @@ class OsuGameplayApp:
         self._timeline_anchor_ns = clock.now_ns()
         self._stop_event.clear()
         self._is_running = True
-        self._session_id = session_id
+        self._session_id = session_id if session_id != "session_01" else f"session_{uuid4().hex}"
+        self._play_started = False
+        self._play_map_key = ""
+        self._play_summary = None
+        self._play_identity = {}
+        self._simulated_timings.clear()
+        self._was_active_play = False
+        self._sim_anchor_set = False
+        self._last_sim_time_ms = 0.0
         self._current_session_start_time = time.time()
         self._session_result_logged = False
         self._reported_fail = False
+        self._reported_pass = False
         self._last_step_miss_count = 0
         self._session_reset("start_session")
         self._last_combo_milestone = 0
@@ -868,7 +848,7 @@ class OsuGameplayApp:
                 self.detector.update_bounds(self.preprocessor.bounds)
                 logger.info(f"OsuGameplayApp calibrated resolution to game window: {w}x{h} at ({r_left}, {r_top})")
 
-        self.telemetry.start_session(session_id)
+        self.telemetry.start_session(self._session_id)
         if is_live_backend:
             try:
                 timing_calibrator.calibrate_for_bpm(160.0, is_memory_mode=True)
@@ -945,6 +925,43 @@ class OsuGameplayApp:
         except Exception as e:
             logger.debug(f"Pre-aim failed: {e}")
 
+    def _begin_play(self, map_key: str = "", *, simulated: bool = False) -> None:
+        """Close the previous attempt before reading the next map or resetting counters."""
+        if self._play_started:
+            if not self._session_result_logged:
+                self._log_session_to_memory("quit", "map_change" if self._play_map_key != map_key else "retry")
+            self.feedback.reset()
+            self._session_id = f"session_{uuid4().hex}"
+            self.telemetry.start_session(self._session_id)
+        self._play_started = True
+        self._play_map_key = map_key
+        self._play_summary = None
+        self._simulated_timings.clear()
+        live = not simulated and tosu_client.is_connected
+        meta = getattr(self._active_beatmap, "metadata", None)
+        self._play_identity = {
+            "beatmap_id": tosu_client.beatmap_id if live else getattr(meta, "beatmap_id", 0),
+            "beatmap_title": tosu_client.beatmap_title if live else getattr(meta, "title", ""),
+            "artist": getattr(meta, "artist", "") if not live else "",
+            "version": getattr(meta, "version", "") if not live else "",
+            "mode": state_store.mode.mode.value,
+            "map_hash": getattr(tosu_client, "map_hash", None) if live else None,
+            "mods": getattr(tosu_client, "mods", None) if live else None,
+            "rate": getattr(tosu_client, "rate", None) if live else None,
+            "game_version": getattr(tosu_client, "game_version", None) if live else None,
+            "source": "simulated" if simulated else ("observed" if live else "unknown"),
+            "verified": False,
+        }
+        self.telemetry.log_event("play_started", self._play_identity)
+        self._current_session_start_time = time.time()
+        self._session_result_logged = False
+        self._reported_pass = False
+        self._reported_fail = False
+        self._last_step_miss_count = 0
+        self._actions_dispatched_total = 0
+        self._last_combo_milestone = 0
+        self._last_reported_combo = 0
+
     def _session_reset(self, reason: str = "", reset_metrics: bool = True) -> None:
         """Universal session reset: clears all in-flight state between songs, pauses, or game transitions."""
         if reason:
@@ -956,7 +973,9 @@ class OsuGameplayApp:
         self._last_key_press_time_ms.clear()
         self._pre_aimed_first_note = False
         if reset_metrics:
-            self.feedback.metrics.reset()
+            # The prior attempt may still need its final summary on a map switch.
+            if not self._play_started:
+                self.feedback.reset()
             try:
                 timing_calibrator.reset_offset()
             except Exception:
@@ -980,6 +999,97 @@ class OsuGameplayApp:
             self.load_beatmap_file(beatmap_path)
         return self.start(session_id=session_id, mode_override=mode_override, run_background_thread=run_background_thread)
 
+    def _log_simulated_hit(self, action, key: str, time_ms: float) -> None:
+        """Compare virtual time with a known object time, never with dispatch time."""
+        if action.action_type not in (ActionType.KEY_TAP, ActionType.KEY_DOWN, ActionType.MOUSE_CLICK):
+            return
+        target = getattr(action, "target_time_ms", None)
+        if target is None or target <= 0:
+            return
+        obj_id = action.target_id or action.action_id.removeprefix("act_")
+        delta_ms = time_ms - target
+        result = self.feedback.evaluate_hit(
+            obj_id=obj_id, delta_ms=delta_ms, od=state_store.beatmap.od,
+            mode=state_store.mode.mode, confidence=action.confidence,
+            source=ObservationSource.SIMULATED,
+        )
+        if result.lower() != "miss":
+            self._simulated_timings.append(delta_ms)
+        self.telemetry.log_event("hit_evaluated", {
+            "time_ms": time_ms,
+            "obj_id": obj_id, "key": key, "result": result, "delta_ms": delta_ms,
+            "source": ObservationSource.SIMULATED.value,
+            "adaptive_offset_ms": getattr(self.feedback.calibrator, "adaptive_offset_ms", None),
+        })
+
+    def _input_suspended_by_focus(self) -> bool:
+        """Discard old plans and never reactivate the game on the user's behalf."""
+        backend = self.controller.backend
+        is_foreground = getattr(backend, "is_target_foreground", None)
+        if not callable(is_foreground):
+            return False  # No OS input target in offline/mock backends.
+        if not is_foreground():
+            self.queue.clear()
+            if not getattr(self, "_input_focus_suspended", False):
+                self._input_focus_suspended = True
+                self.planner.reset()
+                self.controller.emergency_release_all()
+            return True
+        if getattr(self, "_input_focus_suspended", False) or backend.has_pending_release:
+            # Only owned releases can be sent, and only to the original game window.
+            self.controller.emergency_release_all()
+            self.queue.clear()
+            self.planner.reset()
+            self._input_focus_suspended = backend.has_pending_release
+            return True  # Never dispatch a plan carried across the interruption.
+        return False
+
+    def _sync_beatmap_from_tosu(self, now_sec: float) -> Tuple[bool, str]:
+        """Load/sync the active beatmap from Tosu without sending any OS input."""
+        bm_id = getattr(tosu_client, "beatmap_id", 0)
+        file_name = getattr(tosu_client, "file_name", "")
+        bm_title = getattr(tosu_client, "beatmap_title", "")
+        valid_tosu_bm = bool(
+            (isinstance(bm_id, int) and bm_id > 0)
+            or (isinstance(file_name, str) and file_name.strip())
+            or (isinstance(bm_title, str) and bm_title.strip() not in ("", " -  []"))
+        )
+        current_map_key = f"{bm_id}_{bm_title}_{file_name}" if valid_tosu_bm else ""
+        last_map_attempt = getattr(self, "_last_map_attempt_s", 0.0)
+        needs_map_sync = (
+            valid_tosu_bm
+            and (
+                current_map_key != getattr(self, "_last_tosu_map_key", "")
+                or (self._timeline is None and (now_sec - last_map_attempt > 0.5))
+            )
+        )
+        if needs_map_sync:
+            self._last_map_attempt_s = now_sec
+            mode_detection_service.clear_user_override()
+
+            loaded = False
+            direct_path = tosu_client.get_active_beatmap_file_path()
+            if direct_path and direct_path.exists():
+                loaded = self.load_beatmap_file(str(direct_path))
+                if loaded:
+                    self._last_tosu_map_key = current_map_key
+                    self._last_tosu_beatmap_id = tosu_client.beatmap_id
+                    logger.info(f"Loaded active beatmap directly from disk: {direct_path.name}")
+
+            if not loaded:
+                bm_content = tosu_client.fetch_active_beatmap_content()
+                if bm_content:
+                    loaded = self.load_beatmap_from_string(bm_content, key=current_map_key)
+                    if loaded:
+                        self._last_tosu_map_key = current_map_key
+                        self._last_tosu_beatmap_id = tosu_client.beatmap_id
+                        logger.info(f"Loaded active beatmap directly from Tosu memory: ID={tosu_client.beatmap_id} ({tosu_client.beatmap_title})")
+
+            if not loaded and self._timeline is None:
+                if self._try_auto_discover_beatmap():
+                    self._last_tosu_map_key = current_map_key
+        return valid_tosu_bm, current_map_key
+
     def step(self, simulated_time_ms: Optional[float] = None) -> Dict[str, Any]:
         """
         Execute one iteration of the real-time gameplay loop:
@@ -993,6 +1103,15 @@ class OsuGameplayApp:
         now_ns = clock.now_ns()
         now_sec = time.time()
         lazer_is_playing = False
+
+        # Passive foreground gate before capture, planning or dispatch on a live step.
+        # Keep read-only beatmap syncing active so the map is ready the moment osu! regains focus.
+        if simulated_time_ms is None and self._input_suspended_by_focus():
+            if tosu_client.is_connected:
+                self._sync_beatmap_from_tosu(now_sec)
+            if "PYTEST_CURRENT_TEST" not in os.environ:
+                time.sleep(0.02)
+            return {}
 
         # Active Game Window Watchdog: ultra-fast HWND validation using IsWindow (<0.001ms), only scan every 1.5s
         is_live_backend = not self.controller.backend.__class__.__name__.startswith("Mock")
@@ -1027,23 +1146,20 @@ class OsuGameplayApp:
                         self._session_reset("window-disconnected", reset_metrics=False)
                     if getattr(self, "_was_window_connected", True):
                         self._was_window_connected = False
-                        logger.info("Cửa sổ osu! đang đóng hoặc mất kết nối -> Chuyển sang chế độ chờ tự động kết nối & focus lại khi mở game.")
+                        logger.info("Cửa sổ osu! đang đóng hoặc mất kết nối -> Chờ người dùng quay lại game.")
                     time.sleep(0.20)
                     return {}
             else:
                 self._last_missing_game_time = 0.0
-                # Tự động kết nối lại Tosu & Focus thẳng vào cửa sổ game osu! ngay khi phát hiện cửa sổ vừa mở/kết nối lại!
+                # Restore internal state only; never restore or focus the game window.
                 if not getattr(self, "_was_window_connected", True):
                     self._was_window_connected = True
                     if not tosu_client.is_connected:
                         tosu_client.start(auto_launch=True)
-                    osu_capture.focus_osu_window()
-                    if hasattr(self.controller, "backend"):
-                        self.controller.backend._was_osu_active = False
                     self._last_region_sync_time = 0.0
                     if self._timeline is None:
                         self._try_auto_discover_beatmap()
-                    logger.info(f"Đã tự động kết nối lại & focus màn hình game osu! (HWND {osu_hwnd}).")
+                    logger.info(f"Đã phát hiện lại cửa sổ osu! (HWND {osu_hwnd}).")
 
                 # Song Title change detection (auto-reset session anchors when restarting or picking new song)
                 try:
@@ -1174,9 +1290,10 @@ class OsuGameplayApp:
                 or abs(current_time_ms - getattr(self, "_last_sim_time_ms", 0.0)) > 3000.0
             )
             if is_new_sim_anchor:
-                if current_time_ms < getattr(self, "_last_sim_time_ms", 0.0):
-                    self._actions_dispatched_total = 0
-                    self._session_reset("sim-time-rewind")
+                if not getattr(self, "_sim_anchor_set", False) or current_time_ms < self._last_sim_time_ms:
+                    if getattr(self, "_sim_anchor_set", False):
+                        self._session_reset("sim-time-rewind")
+                    self._begin_play(simulated=True)
                 self._timeline_anchor_ns = now_ns - int(simulated_time_ms * 1_000_000)
                 self._sim_anchor_set = True
             self._last_sim_time_ms = current_time_ms
@@ -1204,23 +1321,26 @@ class OsuGameplayApp:
 
             # State transition detection: playing -> standby (song finished or results screen)
             was_active = getattr(self, "_was_active_play", False)
-            self._was_active_play = is_active_play
+            if not is_paused:
+                self._was_active_play = is_active_play
 
-            # Only report song completion when match genuinely finishes (NOT during pause, NOT during early retry/abort)
+            # A live rank, high accuracy or proximity to the final note cannot prove completion.
             if was_active and not is_active_play and not is_paused:
-                if not getattr(self, "_reported_fail", False) and not getattr(self, "_reported_pass", False):
-                    has_hits = (self._actions_dispatched_total > 5 or self.feedback.metrics.total_hits > 5)
-                    bm_end_ms = getattr(self._timeline, "end_time_ms", 0.0) if self._timeline else 0.0
-                    last_t_ms = getattr(self, "_last_tosu_time_ms", 0.0)
-                    is_near_end = (bm_end_ms > 0 and last_t_ms >= (bm_end_ms - 3000.0))
-                    curr_screen = getattr(self, "_current_lazer_player_screen", "")
-                    is_results = "Results" in curr_screen or getattr(tosu_client, "grade", "") in ("SS", "S", "A", "B", "C", "D")
-                    if not self._timeline:
-                        is_near_end = is_results or last_t_ms > 15000.0
-
-                    if has_hits and (is_near_end or is_results):
-                        self._reported_pass = True
-                        self._handle_song_completed()
+                if (
+                    not self._reported_fail
+                    and not self._reported_pass
+                    and not getattr(tosu_client, "is_failed", False)
+                    and getattr(tosu_client, "is_results", False)
+                    and self.feedback.metrics.total_hits > 0
+                ):
+                    self._reported_pass = True
+                    self._handle_song_completed()
+                elif self._play_started and not self._session_result_logged:
+                    if getattr(tosu_client, "is_failed", False):
+                        self._reported_fail = True
+                        self._log_session_to_memory("fail", "failed")
+                    else:
+                        self._log_session_to_memory("quit", "left_gameplay")
 
             if is_paused:
                 # Paused in player screen: sleep briefly, keep future planned actions and state intact!
@@ -1228,7 +1348,8 @@ class OsuGameplayApp:
                 return {}
 
             if not is_active_play:
-                # Standby: Player is in song select, results, or menu -> 0 inputs!
+                # Standby: Player is in song select, results, or menu -> 0 inputs, but pre-sync selected beatmap.
+                self._sync_beatmap_from_tosu(now_sec)
                 if tosu_client.time_ms is not None and not math.isnan(tosu_client.time_ms):
                     self._last_standby_tosu_time_ms = float(tosu_client.time_ms)
                 self._tosu_anchor_synced = False
@@ -1239,69 +1360,17 @@ class OsuGameplayApp:
                 # Sleep briefly to free CPU cycles for Live2D and Discord during song selection
                 time.sleep(0.005)
                 return {}
-            else:
-                if not was_active:
-                    self._reported_fail = False
-                    self._reported_pass = False
-                    self._last_step_miss_count = 0
-                    if is_live_backend and simulated_time_ms is None:
-                        osu_capture.focus_osu_window()
-                        if hasattr(self.controller, "backend"):
-                            self.controller.backend._was_osu_active = False
-                elif is_live_backend and simulated_time_ms is None:
-                    # Đang trong màn chơi thực tế: nếu cửa sổ osu! bị mất focus ngoài ý muốn (popup/notification), tự động focus lại
-                    now_f = time.time()
-                    human_until = getattr(getattr(self.controller, "backend", None), "_human_override_until_s", 0.0)
-                    if now_f >= human_until and (now_f - getattr(self, "_last_gameplay_refocus_s", 0.0)) > 0.45:
-                        cur_hwnd = getattr(self, "_cached_osu_hwnd", None)
-                        if cur_hwnd and ctypes.windll.user32.GetForegroundWindow() != cur_hwnd:
-                            self._last_gameplay_refocus_s = now_f
-                            osu_capture.focus_osu_window()
 
             # Sync active beatmap directly from Tosu memory server (supports both ranked and unranked ID=0)
-            valid_tosu_bm = bool(
-                tosu_client.beatmap_id > 0
-                or (tosu_client.file_name and tosu_client.file_name.strip())
-                or (tosu_client.beatmap_title and tosu_client.beatmap_title.strip() not in ("", " -  []"))
-            )
-            current_map_key = f"{tosu_client.beatmap_id}_{tosu_client.beatmap_title}_{tosu_client.file_name}" if valid_tosu_bm else ""
             now_sec = time.time()
-            last_map_attempt = getattr(self, "_last_map_attempt_s", 0.0)
-            needs_map_sync = (
-                valid_tosu_bm
-                and (
-                    current_map_key != getattr(self, "_last_tosu_map_key", "")
-                    or (self._timeline is None and (now_sec - last_map_attempt > 0.5))
-                )
-            )
-            if needs_map_sync:
-                self._last_map_attempt_s = now_sec
-                # Reset user override khi chọn bài hát mới để chế độ chơi tự động theo bài hát
-                mode_detection_service.clear_user_override()
-
-                loaded = False
-                # Ưu tiên nạp trực tiếp từ file path trên đĩa (<0.3ms)
-                direct_path = tosu_client.get_active_beatmap_file_path()
-                if direct_path and direct_path.exists():
-                    loaded = self.load_beatmap_file(str(direct_path))
-                    if loaded:
-                        self._last_tosu_map_key = current_map_key
-                        self._last_tosu_beatmap_id = tosu_client.beatmap_id
-                        logger.info(f"Loaded active beatmap directly from disk: {direct_path.name}")
-
-                if not loaded:
-                    bm_content = tosu_client.fetch_active_beatmap_content()
-                    if bm_content:
-                        loaded = self.load_beatmap_from_string(bm_content, key=current_map_key)
-                        if loaded:
-                            self._last_tosu_map_key = current_map_key
-                            self._last_tosu_beatmap_id = tosu_client.beatmap_id
-                            logger.info(f"Loaded active beatmap directly from Tosu memory: ID={tosu_client.beatmap_id} ({tosu_client.beatmap_title})")
-
-                if not loaded and self._timeline is None:
-                    # Fallback auto-discovery from local disk or lazer logs
-                    if self._try_auto_discover_beatmap():
-                        self._last_tosu_map_key = current_map_key
+            valid_tosu_bm, current_map_key = self._sync_beatmap_from_tosu(now_sec)
+            map_changed = bool(current_map_key and self._play_map_key and current_map_key != self._play_map_key)
+            if not was_active or map_changed:
+                self._begin_play(current_map_key)
+                self._tosu_anchor_synced = False
+                self._last_tosu_time_ms = -1.0
+            elif current_map_key:
+                self._play_map_key = current_map_key
 
             # High-precision Ground-Truth game time directly from Tosu memory (handles negative intro lead-in and zero ms)
             if is_active_play and tosu_client.is_connected and tosu_client.is_playing and tosu_client.time_ms is not None and not math.isnan(tosu_client.time_ms):
@@ -1403,6 +1472,7 @@ class OsuGameplayApp:
                             self._session_reset(reason, reset_metrics=is_rewind)
                             self._pre_aim_first_object()
                             if is_rewind:
+                                self._begin_play(current_map_key)
                                 self._tosu_anchor_synced = False
 
                         leadin_t = getattr(self, "_current_lazer_leadin_ms", 0.0)
@@ -1442,7 +1512,13 @@ class OsuGameplayApp:
             # Closed-Loop Real-Time Adaptive Timing Calibration from Tosu memory hit errors
             if is_active_play and getattr(tosu_client, "hit_errors", None):
                 timing_calibrator.consume_hit_errors(tosu_client.hit_errors)
+                previous = len(self.feedback.verified_timing_errors_ms)
                 self.feedback.record_tosu_hit_errors(tosu_client.hit_errors)
+                if self._play_summary is None:
+                    for error in self.feedback.verified_timing_errors_ms[previous:]:
+                        self.telemetry.log_event("timing_sample", {
+                            "source": "observed", "delta_ms": error, "time_ms": None,
+                        })
         else:
             if is_live_backend and simulated_time_ms is None and not lazer_is_playing:
                 # Tosu chưa kết nối và osu!lazer không ở trong màn chơi: KHÓA CỨNG 100% KHÔNG ĐƯỢC GÕ PHÍM HAY DI CHUỘT!
@@ -1525,6 +1601,8 @@ class OsuGameplayApp:
             )
             dispatched_keys_in_tick = set()
             while True:
+                if simulated_time_ms is None and self._input_suspended_by_focus():
+                    break
                 due_action = self.queue.pop_due(effective_now_ns)
                 if due_action is None:
                     break
@@ -1581,39 +1659,9 @@ class OsuGameplayApp:
                             },
                         )
 
-                    # Hit Feedback Evaluation (evaluated internally when Tosu is not connected, e.g. tests)
-                    obj_id = due_action.action_id.replace("act_", "")
-                    delta_ms = 0.0
-                    hit_result = "300"
-                    if not tosu_client.is_connected and due_action.action_type in (ActionType.KEY_TAP, ActionType.KEY_DOWN, ActionType.MOUSE_CLICK):
-                        # Timing error is measured against the INTENDED hit (gameplay) time, NOT the
-                        # dispatch time. execute_at_ns is lead-compensated (target - lead), so measuring
-                        # against it would always yield ~0 and fabricate a perfect "300" for every note.
-                        # Without real Tosu/vision feedback this is the planned execution-to-hit error.
-                        target_time_ms = float(getattr(due_action, "target_time_ms", 0.0) or 0.0)
-                        if target_time_ms > 0.0:
-                            target_time_ns = self._timeline_anchor_ns + int(target_time_ms * 1_000_000)
-                        else:
-                            target_time_ns = getattr(due_action, "execute_at_ns", now_ns)
-                        delta_ms = (now_ns - target_time_ns) / 1_000_000.0
-                        hit_result = self.feedback.evaluate_hit(
-                            obj_id=obj_id,
-                            delta_ms=delta_ms,
-                            od=state_store.beatmap.od or 5.0,
-                            mode=state_store.mode.mode,
-                            confidence=due_action.confidence,
-                        )
-
-                    self.telemetry.log_event(
-                        "hit_evaluated",
-                        {
-                            "obj_id": obj_id,
-                            "key": key_pressed,
-                            "result": hit_result,
-                            "delta_ms": delta_ms,
-                            "adaptive_offset_ms": getattr(self.feedback, "calibrator", None).adaptive_offset_ms if hasattr(self.feedback, "calibrator") else 0.0,
-                        },
-                    )
+                    self.feedback.record_dispatch()
+                    if simulated_time_ms is not None and not tosu_client.is_connected:
+                        self._log_simulated_hit(due_action, key_pressed, simulated_time_ms)
 
         # 6. Zero-Latency Memory Architecture (visual camera recording eliminated)
         # 7. Live2D Reaction & Thought Emission
@@ -1780,7 +1828,6 @@ class OsuGameplayApp:
         self.tracker._tracks.clear()
         self.controller.emergency_release_all()
         self._last_key_press_time_ms.clear()
-        self.telemetry.stop_session()
         frame_channel.clear()
         self._last_processed_frame_seq = -1
         try:
@@ -1819,7 +1866,7 @@ class OsuGameplayApp:
             final_reason = "hp_zero_or_miss_streak"
             summary_commentary = f"Ui da~ Màn này tiếc quá Ba ơi, nốt dồn nhanh làm con bị chảo úp đầu luôn hu hu! Để con phân tích lại dữ liệu trong bộ nhớ để lần sau gõ chuẩn hơn nha Ba! 🍳💦"
             stop_emotion = "slapstick"
-        elif total_hits > 5 and acc >= 60.0:
+        elif self._reported_pass:
             final_result = "pass"
             final_reason = "song_completed"
             summary_commentary = f"Phù~ Phiên chơi vừa xong rồi nè Ba ơi! Độ chính xác đạt {acc:.1f}%, combo cao nhất {max_combo}x! Ba thấy con gái biểu diễn có tiến bộ không ạ? ♡"
@@ -1830,12 +1877,13 @@ class OsuGameplayApp:
             summary_commentary = f"Shiori đã dừng phiên chơi an toàn rồi nè Ba ơi! Con đã lưu lại toàn bộ thông tin nhịp gõ vào bộ nhớ để lần sau tối ưu hơn nữa nha! ♡"
             stop_emotion = "neutral"
 
-        had_actual_gameplay = bool(total_hits > 0 or self._actions_dispatched_total > 0 or getattr(self, "_reported_fail", False))
-        if not had_actual_gameplay:
-            logger.info("OsuGameplayApp stopped from standby (0 hits) -> skipping empty memory/Discord report.")
+        had_actual_gameplay = bool(total_hits > 0 or self._actions_dispatched_total > 0 or self._reported_fail)
+        already_logged = self._session_result_logged
+        if self._play_started or had_actual_gameplay:
+            self._log_session_to_memory(result=final_result, failure_reason=final_reason)
+        self.telemetry.stop_session()
+        if already_logged or not had_actual_gameplay:
             return
-
-        self._log_session_to_memory(result=final_result, failure_reason=final_reason)
 
         self._emit_emotion_and_thought(
             emotion=stop_emotion,

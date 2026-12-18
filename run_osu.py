@@ -14,10 +14,8 @@ Repository: https://github.com/ROSHINGUYEN/OSU
 import sys
 import time
 import signal
-import socket
 import logging
 import threading
-import subprocess
 from pathlib import Path
 
 # Đường dẫn gốc dự án
@@ -54,67 +52,6 @@ from src.gameplay.osu.safety.humanizer import humanizer
 
 # Biến cờ chạy
 is_running = True
-tosu_proc = None
-
-
-def is_port_in_use(port: int, host: str = "127.0.0.1") -> bool:
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.settimeout(0.4)
-            return s.connect_ex((host, port)) == 0
-    except Exception:
-        return False
-
-
-def stop_tosu():
-    """Tự động tắt tosu.exe khi đóng game hoặc dừng chương trình."""
-    global tosu_proc
-    logger.info("[TOSU] Đang tự động đóng tiến trình Tosu Memory Reader...")
-    if tosu_proc and tosu_proc.poll() is None:
-        try:
-            tosu_proc.terminate()
-            tosu_proc.wait(timeout=1.5)
-        except Exception:
-            try:
-                tosu_proc.kill()
-            except Exception:
-                pass
-    if sys.platform == "win32":
-        try:
-            subprocess.run(["taskkill", "/F", "/IM", "tosu.exe"], capture_output=True, timeout=2.0)
-        except Exception:
-            pass
-
-
-def ensure_tosu_running():
-    """Tự động kiểm tra và khởi động tosu.exe nếu chưa chạy."""
-    global tosu_proc
-    if is_port_in_use(24050):
-        logger.info("[TOSU] Cổng 24050 đã sẵn sàng (Tosu Memory Reader trực tuyến).")
-        return True
-
-    tosu_exe = ROOT_DIR / "tosu" / "tosu.exe"
-    if not tosu_exe.is_file():
-        logger.warning(f"[TOSU] Không tìm thấy file {tosu_exe}. Hãy khởi động Tosu thủ công.")
-        return False
-
-    logger.info("[TOSU] Đang tự động khởi chạy Tosu Memory Reader nền...")
-    try:
-        tosu_proc = subprocess.Popen(
-            [str(tosu_exe)],
-            cwd=str(tosu_exe.parent),
-            creationflags=subprocess.CREATE_NEW_CONSOLE if sys.platform == "win32" else 0,
-        )
-        for _ in range(8):
-            time.sleep(0.5)
-            if is_port_in_use(24050):
-                logger.info("[TOSU] Tosu Memory Reader đã mở cổng 24050 thành công!")
-                return True
-        logger.info("[TOSU] Đã gửi lệnh chạy tosu.exe. Đang đợi kết nối...")
-        return True
-    except Exception as e:
-        logger.warning(f"[TOSU] Lỗi khi mở tosu.exe: {e}")
-        return False
 
 
 def set_console_title(title: str) -> None:
@@ -209,12 +146,9 @@ def print_help():
 """)
 
 
-def main():
+def _run_session():
     global is_running
     print_banner()
-
-    # Đảm bảo Tosu đang chạy
-    ensure_tosu_running()
 
     # Cấu hình gameplay thuần túy
     osu_app.enable_vtuber_bridge = False
@@ -234,9 +168,9 @@ def main():
     gpu_hw = gpu_engine.get_hardware_status()
     gpu_badge = f"GPU: {gpu_hw.get('device_name', 'Accelerated')}" if gpu_hw.get("gpu_accelerated") else "CPU SIMD"
     logger.info(f"Khởi động lõi OsuGameplayApp (Tăng tốc: {gpu_badge})...")
-    started = osu_app.start()
-    if not started:
-        osu_app.is_running = True
+    # TosuClient owns the local process, including startup and shutdown.
+    if not osu_app.start():
+        raise RuntimeError("Không thể khởi động phiên osu!")
 
     # 3. Chạy luồng đọc phím tương tác
     key_thread = threading.Thread(target=interactive_keyboard_listener, daemon=True, name="KeyboardListener")
@@ -250,69 +184,72 @@ def main():
     last_play_log_time = 0.0
     was_hwnd_present = False
     is_tty = bool(sys.stdout and hasattr(sys.stdout, "isatty") and sys.stdout.isatty())
+    while is_running:
+        now = time.time()
+        if now - last_print_time >= 1.5:
+            last_print_time = now
+            hwnd = find_osu_window_hwnd()
+            if hwnd and not was_hwnd_present:
+                was_hwnd_present = True
+                if not getattr(osu_app, "_is_running", False):
+                    osu_app.start()
+            elif not hwnd and was_hwnd_present:
+                logger.info("\n[OSU] Phát hiện game osu! đã đóng. Đang kết thúc phiên...")
+                is_running = False
+                break
+            elif not hwnd:
+                was_hwnd_present = False
+
+            st = osu_app.get_status()
+            mode = st.get("mode", "UNKNOWN").upper()
+            combo = st.get("combo", 0)
+            acc = st.get("accuracy", 100.0)
+            aim = "ON" if st.get("auto_aim_enabled", True) else "OFF"
+            tosu_status = f"LIVE ({int(tosu_client.time_ms)}ms)" if tosu_client.is_connected else "ĐANG ĐỢI TOSU..."
+            osu_status = f"HWND: {hwnd}" if hwnd else "Chưa thấy cửa sổ osu!"
+
+            bm_title = tosu_client.beatmap_title or st.get("beatmap_title") or "Chưa chọn map"
+            if len(bm_title) > 28:
+                bm_title = bm_title[:25] + "..."
+
+            full_map = tosu_client.beatmap_title or st.get("beatmap_title") or "Đang chờ bài"
+            gpu_tag = "GPU" if gpu_hw.get("gpu_accelerated") else "CPU"
+            set_console_title(f"OSU! Companion — {full_map} [{mode}] | Acc: {acc:.1f}% | Combo: {combo}x | {gpu_tag}")
+
+            stealth_tag = "ON" if humanizer.is_enabled else "OFF"
+            actively_in_game = bool(st.get("is_running") and hwnd and (tosu_client.is_playing or combo > 0))
+
+            if not actively_in_game:
+                status_line = f"[STATUS] Chế độ CHỜ | {osu_status} | {tosu_status} | Stealth: {stealth_tag} | Thoát: 'Q'"
+            else:
+                status_line = f"[STATUS] Đang chơi | Màn: {bm_title:<22} | Mode: {mode:<8} | Acc: {acc:5.1f}% | Combo: {combo:3d}x | {gpu_tag} | Aim: {aim} | Stealth: {stealth_tag}"
+
+            if is_tty:
+                sys.stdout.write(f"\r{status_line:<110}")
+                sys.stdout.flush()
+            else:
+                sig = (bool(hwnd), bool(tosu_client.is_connected), actively_in_game, full_map if actively_in_game else "")
+                if sig != last_logged_signature or (actively_in_game and (now - last_play_log_time) >= 8.0):
+                    last_logged_signature = sig
+                    last_play_log_time = now
+                    logger.info(status_line)
+
+        time.sleep(0.1)
+
+
+def main():
     try:
-        while is_running:
-            now = time.time()
-            if now - last_print_time >= 1.5:
-                last_print_time = now
-                hwnd = find_osu_window_hwnd()
-                if hwnd and not was_hwnd_present:
-                    was_hwnd_present = True
-                    if not getattr(osu_app, "_is_running", False):
-                        osu_app.start()
-                elif not hwnd and was_hwnd_present:
-                    logger.info("\n[OSU] Phát hiện game osu! đã đóng. Đang tự động tắt Tosu và kết thúc...")
-                    is_running = False
-                    break
-                elif not hwnd:
-                    was_hwnd_present = False
-
-                st = osu_app.get_status()
-                mode = st.get("mode", "UNKNOWN").upper()
-                combo = st.get("combo", 0)
-                acc = st.get("accuracy", 100.0)
-                aim = "ON" if st.get("auto_aim_enabled", True) else "OFF"
-                tosu_status = f"LIVE ({int(tosu_client.time_ms)}ms)" if tosu_client.is_connected else "ĐANG ĐỢI TOSU..."
-                osu_status = f"HWND: {hwnd}" if hwnd else "Chưa thấy cửa sổ osu!"
-
-                bm_title = tosu_client.beatmap_title or st.get("beatmap_title") or "Chưa chọn map"
-                if len(bm_title) > 28:
-                    bm_title = bm_title[:25] + "..."
-
-                full_map = tosu_client.beatmap_title or st.get("beatmap_title") or "Đang chờ bài"
-                gpu_tag = "GPU" if gpu_hw.get("gpu_accelerated") else "CPU"
-                set_console_title(f"OSU! Companion — {full_map} [{mode}] | Acc: {acc:.1f}% | Combo: {combo}x | {gpu_tag}")
-
-                stealth_tag = "ON" if humanizer.is_enabled else "OFF"
-                actively_in_game = bool(st.get("is_running") and hwnd and (tosu_client.is_playing or combo > 0))
-
-                if not actively_in_game:
-                    status_line = f"[STATUS] Chế độ CHỜ | {osu_status} | {tosu_status} | Stealth: {stealth_tag} | Thoát: 'Q'"
-                else:
-                    status_line = f"[STATUS] Đang chơi | Màn: {bm_title:<22} | Mode: {mode:<8} | Acc: {acc:5.1f}% | Combo: {combo:3d}x | {gpu_tag} | Aim: {aim} | Stealth: {stealth_tag}"
-
-                if is_tty:
-                    sys.stdout.write(f"\r{status_line:<110}")
-                    sys.stdout.flush()
-                else:
-                    sig = (bool(hwnd), bool(tosu_client.is_connected), actively_in_game, full_map if actively_in_game else "")
-                    if sig != last_logged_signature or (actively_in_game and (now - last_play_log_time) >= 8.0):
-                        last_logged_signature = sig
-                        last_play_log_time = now
-                        logger.info(status_line)
-
-            time.sleep(0.1)
-
-    except (KeyboardInterrupt, SystemExit):
+        _run_session()
+    except KeyboardInterrupt:
         logger.info("\nĐang dừng tiến trình...")
     finally:
         logger.info("\nĐang ngắt kết nối và giải phóng toàn bộ phím bấm...")
         try:
             osu_app.stop()
-        except Exception:
-            pass
-        stop_tosu()
-        logger.info("Phiên chơi kết thúc an toàn. Tosu đã tự động tắt.")
+        finally:
+            # Also clean up if startup failed before the session became active.
+            tosu_client.stop()
+        logger.info("Đã kết thúc phiên Shiori.")
 
 
 if __name__ == "__main__":

@@ -20,6 +20,12 @@ def isolated_persistent_state(tmp_path, monkeypatch):
     from src.gameplay.osu.evaluation.telemetry import telemetry_logger
     from src.gameplay.osu.evaluation.debug_logger import visual_debugger
 
+    # Never start a real polling thread or launch a local Tosu binary in app tests.
+    # Dedicated client tests construct independent clients with controlled transports.
+    from src.gameplay.osu.integrations.tosu_client import tosu_client
+    monkeypatch.setattr(tosu_client, "start", lambda *args, **kwargs: None)
+    from src.gameplay.osu.timing.calibration import timing_calibrator
+    timing_calibrator.reset_offset()
     monkeypatch.setenv("OSU_DATA_DIR", str(tmp_path))
     for name in ("memory_file", "profile_file", "skill_file"):
         monkeypatch.setattr(OsuGameMemory, name, OsuGameMemory.__dict__[name])

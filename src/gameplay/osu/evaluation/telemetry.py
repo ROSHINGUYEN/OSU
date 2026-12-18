@@ -100,6 +100,7 @@ class TelemetryLogger:
                 return
 
             entry = {
+                "schema_version": 2,
                 "timestamp_ns": clock.now_ns(),
                 "event_type": event_type,
                 "session_id": self._session_id,
@@ -107,7 +108,7 @@ class TelemetryLogger:
             }
 
             try:
-                line = json.dumps(entry) + "\n"
+                line = json.dumps(entry, allow_nan=False) + "\n"
                 if self._file_handle is not None and not self._file_handle.closed:
                     self._file_handle.write(line)
                     # Flush every 64 events or 250ms to avoid NTFS stalls in the 2000Hz loop.

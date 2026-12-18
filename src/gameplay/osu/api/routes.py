@@ -1,7 +1,7 @@
 """
 osu! Gameplay REST & Real-time Inspection API.
 Exposes endpoints for game status, telemetry, commands, and real-time memory dashboard.
-Zero-latency architecture: operates 100% via Tosu memory reader without camera/OpenCV.
+Includes read-only reports for observed sessions and an offline simulator.
 """
 
 import io
@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Optional
 from fastapi import APIRouter, HTTPException, Query, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.gameplay.osu.app import osu_app
 from src.gameplay.osu.core.state_store import GameMode, state_store
@@ -27,12 +27,52 @@ class OsuCommandRequest(BaseModel):
     args: Optional[str] = None
 
 
+class SimulationRequest(BaseModel):
+    """Only bounded generation parameters, never filenames or commands."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    seed: int = Field(default=42, ge=0, le=2_147_483_647)
+    notes: int = Field(default=100, ge=1, le=500)
+    interrupt_at: int | None = Field(default=None, ge=0, le=499)
+
+
+@router.get("/coaching")
+def get_coaching(response: Response, limit: int = Query(10, ge=1, le=20)) -> Dict[str, Any]:
+    """Summarize completed, verified player sessions without returning raw events."""
+    from src.gameplay.osu.evaluation.coaching import build_history_report
+
+    response.headers["Cache-Control"] = "no-store"
+    if tosu_client.get_snapshot().get("is_playing"):
+        return {"source": "observed", "status": "playing", "history": [], "report": None}
+
+    sessions = osu_game_memory.get_observed_history(limit=100)
+    fields = ("session_id", "timestamp", "beatmap_title", "mode", "mods", "rate", "result", "accuracy")
+    history = [{name: row.get(name) for name in fields} for row in sessions[:limit]]
+    return {
+        "source": "observed",
+        "status": "ready" if sessions else "empty",
+        "history": history,
+        "report": build_history_report(sessions),
+    }
+
+
+@router.post("/simulation")
+def get_simulation(req: SimulationRequest) -> Dict[str, Any]:
+    """Generate a deterministic preview in memory, separate from player history."""
+    from src.gameplay.osu.offline_simulation import simulate_session
+
+    if req.interrupt_at is not None and req.interrupt_at >= req.notes:
+        raise HTTPException(status_code=422, detail="Vị trí ngắt phải nhỏ hơn số nốt.")
+    result = simulate_session(seed=req.seed, notes=req.notes, interrupt_at=req.interrupt_at)
+    return {key: result[key] for key in ("source", "session_id", "metadata", "metrics")}
+
+
 @router.get("/status")
 def get_osu_status() -> Dict[str, Any]:
     """Return comprehensive gameplay status, FPS, accuracy, and Tosu memory snapshot."""
     status = osu_app.get_status()
     status["tosu_snapshot"] = tosu_client.get_snapshot()
-    status["engine"] = "memory_driven_zero_latency_v2"
+    status["engine"] = "tosu_memory_v2"
     status["engine_version"] = "2.0"
     status["tosu_api_version"] = tosu_client.api_version
     status["debug_frame_available"] = False
@@ -66,14 +106,14 @@ def get_debug_frame(
 
         # Header
         draw.rectangle([(0, 0), (w, 36)], fill=(21, 28, 46))
-        draw.text((12, 10), "SHIORI AI — ZERO-LATENCY MEMORY ENGINE", fill=(0, 242, 254))
+        draw.text((12, 10), "SHIORI AI - TOSU", fill=(0, 242, 254))
 
         st = osu_app.get_status()
         mode_str = str(st.get("mode", "UNKNOWN")).upper()
         combo = st.get("combo", 0)
         acc = st.get("accuracy", 100.0)
         aim_str = "ON" if st.get("auto_aim_enabled", True) else "OFF"
-        tosu_str = "CONNECTED (0ms)" if tosu_client.is_connected else "STANDBY"
+        tosu_str = "CONNECTED" if tosu_client.is_connected else "STANDBY"
         title = tosu_client.beatmap_title or "Waiting for beatmap..."
 
         draw.text((12, 48), f"Mode: {mode_str} (Auto-detected)", fill=(248, 248, 242))
@@ -81,7 +121,7 @@ def get_debug_frame(
         draw.text((12, 92), f"Auto-Aim: {aim_str}", fill=(255, 121, 198))
         draw.text((12, 114), f"Combo: {combo}x | Acc: {acc:.1f}%", fill=(248, 248, 242))
         draw.text((12, 136), f"Beatmap: {title[:45]}", fill=(139, 233, 253))
-        draw.text((12, 168), "Camera / OpenCV / DXCam: ELIMINATED (0ms Lag)", fill=(80, 250, 123))
+        draw.text((12, 168), "Source: Tosu telemetry", fill=(80, 250, 123))
 
         buf = io.BytesIO()
         img.save(buf, format="JPEG" if is_jpeg else "PNG", quality=85)
@@ -133,20 +173,8 @@ def get_osu_memory(
 
 @router.get("/inspect_color")
 def inspect_color(x: int = Query(..., ge=0), y: int = Query(..., ge=0)) -> Dict[str, Any]:
-    """
-    Zero-latency status query for hit classification.
-    Direct memory reading eliminates pixel-based optical classification.
-    """
-    return {
-        "x": x,
-        "y": y,
-        "rgb": [255, 0, 0],
-        "red": 255,
-        "green": 0,
-        "blue": 0,
-        "classification": "MEMORY_DRIVEN_AUTO",
-        "note": "Camera vision eliminated. Hit objects extracted directly from beatmap memory with 0ms latency.",
-    }
+    """Retired pixel inspection has no measured colour to report."""
+    return {"x": x, "y": y, "supported": False, "classification": None, "rgb": None}
 
 
 @router.post("/command")
@@ -255,6 +283,6 @@ def _dashboard_html() -> str:
 
 @router.get("/view")
 def get_visual_pov_html():
-    """Return responsive Cyber HTML5 Web Dashboard for Shiori's Zero-Latency Memory-Driven Gameplay."""
+    """Serve the local dashboard with separate coaching and simulation views."""
     html_content = _dashboard_html()
     return Response(content=html_content, media_type="text/html")

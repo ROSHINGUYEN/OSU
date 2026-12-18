@@ -78,16 +78,21 @@ class StrategyLearner:
         self,
         session_data: Dict[str, Any],
         candidate_offset_ms: float,
-    ) -> Dict[str, float]:
+    ) -> Dict[str, Optional[float]]:
         """
-        Offline replay evaluation: Estimates accuracy and Unstable Rate (UR)
-        if candidate_offset_ms had been applied to recorded timing errors.
+        Estimate offset-adjusted metrics from individual replay samples.
+        A session average cannot recover hit counts or spread. Return null
+        metrics when samples are unavailable, including for legacy summaries.
         """
-        errors = list(session_data.get("timing_errors", []))
+        errors = list(session_data.get("timing_errors") or [])
         if not errors:
-            # Fallback estimation using average error
-            avg_err = float(session_data.get("avg_timing_error_ms", 0.0))
-            errors = [avg_err]
+            return {
+                "candidate_offset_ms": round(candidate_offset_ms, 2),
+                "sample_count": 0,
+                "simulated_accuracy": None,
+                "simulated_unstable_rate": None,
+                "simulated_mean_error_ms": None,
+            }
 
         # Shift all timing errors by candidate adjustment:
         # A positive candidate offset fires earlier, reducing positive error (late hit)
@@ -103,16 +108,12 @@ class StrategyLearner:
         sim_300 = sum(1 for e in adjusted_errors if abs(e) <= 31.5)
         sim_100 = sum(1 for e in adjusted_errors if 31.5 < abs(e) <= 67.5)
         sim_50 = sum(1 for e in adjusted_errors if 67.5 < abs(e) <= 103.5)
-        sim_miss = sum(1 for e in adjusted_errors if abs(e) > 103.5)
 
-        total_sim = n
-        if total_sim > 0:
-            sim_acc = ((sim_300 * 300.0 + sim_100 * 100.0 + sim_50 * 50.0) / (total_sim * 300.0)) * 100.0
-        else:
-            sim_acc = 100.0
+        sim_acc = ((sim_300 * 300.0 + sim_100 * 100.0 + sim_50 * 50.0) / (n * 300.0)) * 100.0
 
         return {
             "candidate_offset_ms": round(candidate_offset_ms, 2),
+            "sample_count": n,
             "simulated_accuracy": round(sim_acc, 2),
             "simulated_unstable_rate": round(estimated_ur, 2),
             "simulated_mean_error_ms": round(mean_err, 2),

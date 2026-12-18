@@ -153,7 +153,7 @@ class AdaptiveTimingCalibrator:
         if abs(residual_ms) <= 1.0:
             return
 
-        reliability = min(1.0, 4.0 / max(4.0, scale_ms))
+        reliability = min(1.0, 6.0 / max(6.0, scale_ms))
         adjustment = (1.0 - remaining) * reliability * residual_ms
         adjustment = max(-self._max_adjustment_ms, min(self._max_adjustment_ms, adjustment))
         self._adaptive_offset_ms = max(

@@ -11,7 +11,7 @@ from src.gameplay.osu.perception.mode_detector import mode_detection_service
 SAMPLE_OSU_MAP = """osu file format v14
 
 [General]
-Mode: 1
+Mode: 0
 
 [Metadata]
 Title: Integration Beatmap

@@ -3,7 +3,9 @@ High-Performance, Fault-Tolerant .osu Beatmap Parser for All 4 Modes.
 Parses timing points, calculates slider durations, and generates mode-specific objects.
 """
 
+import bisect
 import logging
+from math import isfinite, isnan
 from typing import List, Optional, Tuple
 
 from src.gameplay.osu.beatmap.models import (
@@ -24,19 +26,28 @@ from src.gameplay.osu.core.state_store import GameMode
 logger = logging.getLogger("Shiori.Osu.BeatmapParser")
 
 
+def _finite_float(value: str) -> float:
+    result = float(value)
+    if not isfinite(result):
+        raise ValueError("expected a finite number")
+    return result
+
+
 class BeatmapParser:
     """Parser for .osu beatmap files with full support for Standard, Taiko, Catch, and Mania."""
 
     @classmethod
     def parse_file(cls, file_path: str) -> BeatmapData:
         """Parse a .osu file from disk."""
-        with open(file_path, "r", encoding="utf-8", errors="replace") as f:
+        with open(file_path, "r", encoding="utf-8-sig", errors="replace") as f:
             content = f.read()
         return cls.parse_string(content, file_path=file_path)
 
     @classmethod
     def parse_string(cls, content: str, file_path: str = "") -> BeatmapData:
         """Parse .osu beatmap text content."""
+        if content.startswith("\ufeff"):
+            content = content.lstrip("\ufeff")
         general = GeneralSection()
         metadata = MetadataSection()
         difficulty = DifficultySection()
@@ -136,9 +147,12 @@ class BeatmapParser:
                 if field_type is bool:
                     setattr(target_obj, field_name, val == "1" or val.lower() == "true")
                 elif field_type is int:
-                    setattr(target_obj, field_name, int(float(val)))
+                    setattr(target_obj, field_name, int(_finite_float(val)))
                 elif field_type is float:
-                    setattr(target_obj, field_name, float(val))
+                    number = _finite_float(val)
+                    if field_name == "slider_multiplier" and number <= 0:
+                        raise ValueError("slider multiplier must be positive")
+                    setattr(target_obj, field_name, number)
                 elif field_name == "tags":
                     setattr(target_obj, field_name, val.split())
                 else:
@@ -153,7 +167,7 @@ class BeatmapParser:
         if len(parts) < 2:
             return None
         try:
-            time_ms = float(parts[0])
+            time_ms = _finite_float(parts[0])
             beat_length = float(parts[1])
             meter = int(parts[2]) if len(parts) > 2 else 4
             sample_set = int(parts[3]) if len(parts) > 3 else 0
@@ -161,6 +175,11 @@ class BeatmapParser:
             volume = int(parts[5]) if len(parts) > 5 else 100
             uninherited = bool(int(parts[6])) if len(parts) > 6 else True
             effects = int(parts[7]) if len(parts) > 7 else 0
+            if uninherited and (not isfinite(beat_length) or beat_length <= 0):
+                return None
+            # Inherited NaN is a legacy no-tick sentinel with neutral slider velocity.
+            if not uninherited and not (isfinite(beat_length) or isnan(beat_length)):
+                return None
 
             return TimingPoint(
                 time_ms=time_ms,
@@ -193,9 +212,9 @@ class BeatmapParser:
                 continue
 
             try:
-                x = float(parts[0])
-                y = float(parts[1])
-                time_ms = float(parts[2])
+                x = _finite_float(parts[0])
+                y = _finite_float(parts[1])
+                time_ms = _finite_float(parts[2])
                 hit_type = int(parts[3])
                 hit_sound = int(parts[4]) if len(parts) > 4 else 0
 
@@ -205,7 +224,7 @@ class BeatmapParser:
                     | HitObjectFlag.SLIDER
                     | HitObjectFlag.SPINNER
                 )
-                if (hit_type & valid_type_mask) == 0:
+                if hit_type < 0 or (hit_type & valid_type_mask) == 0:
                     logger.debug(f"Skipping corrupt dummy hit object with invalid type {hit_type}: {line}")
                     continue
 
@@ -314,7 +333,10 @@ class BeatmapParser:
         """Parse standard mode object (Circle, Slider, Spinner)."""
         cs_val = float(getattr(difficulty, "circle_size", 4.0))
         if hit_type & HitObjectFlag.SPINNER:
-            end_time_ms = float(parts[5]) if len(parts) > 5 else time_ms
+            end_time_ms = _finite_float(parts[5]) if len(parts) > 5 else time_ms
+            duration_ms = end_time_ms - time_ms
+            if not isfinite(duration_ms) or duration_ms < 0:
+                return None
             return Spinner(
                 x=x,
                 y=y,
@@ -325,7 +347,7 @@ class BeatmapParser:
                 combo_offset=combo_offset,
                 cs=cs_val,
                 end_time_ms=end_time_ms,
-                duration_ms=max(0.0, end_time_ms - time_ms),
+                duration_ms=duration_ms,
             )
 
         elif hit_type & HitObjectFlag.SLIDER:
@@ -336,14 +358,18 @@ class BeatmapParser:
             for pt in curve_data[1:]:
                 if ":" in pt:
                     px, py = pt.split(":")
-                    curve_points.append((float(px), float(py)))
+                    curve_points.append((_finite_float(px), _finite_float(py)))
 
             repeat_count = int(parts[6]) if len(parts) > 6 else 1
-            pixel_length = float(parts[7]) if len(parts) > 7 else 0.0
+            pixel_length = _finite_float(parts[7]) if len(parts) > 7 else 0.0
+            if repeat_count < 1 or pixel_length < 0:
+                return None
 
             # Compute slider duration
             duration_ms = cls._compute_slider_duration(time_ms, pixel_length, repeat_count, difficulty, timing_points)
             end_time_ms = time_ms + duration_ms
+            if not isfinite(duration_ms) or not isfinite(end_time_ms):
+                return None
 
             curve_enum = CurveType.BEZIER
             if raw_curve_type in [e.value for e in CurveType]:
@@ -391,17 +417,18 @@ class BeatmapParser:
         if not timing_points or pixel_length <= 0:
             return 0.0
 
-        # Find latest uninherited timing point (BPM) at or before time_ms
+        # Find latest uninherited (BPM) and inherited (SV) timing points at or before time_ms
+        tp_times = [tp.time_ms for tp in timing_points]
+        stop_idx = bisect.bisect_right(tp_times, time_ms)
         active_uninherited: Optional[TimingPoint] = None
         active_inherited: Optional[TimingPoint] = None
 
-        for tp in timing_points:
-            if tp.time_ms > time_ms:
-                break
+        for idx in range(stop_idx - 1, -1, -1):
+            tp = timing_points[idx]
             if tp.uninherited:
                 active_uninherited = tp
-                active_inherited = None  # Reset inherited on new timing section
-            else:
+                break
+            if active_inherited is None:
                 active_inherited = tp
 
         if active_uninherited is None:

@@ -244,8 +244,8 @@ def calculate_slider_path(hit: Slider) -> List[Tuple[float, float]]:
     if c_val == "C":
         return sample_catmull_rom(all_ctrl, pixel_len)
 
-    # 3. Bézier Curve (B)
-    if c_val == "B" or len(all_ctrl) > 3:
+    # 3. Bézier curves and over-specified perfect arcs. Linear paths keep every corner.
+    if c_val == "B" or (c_val == "P" and len(all_ctrl) > 3):
         raw_pts = sample_bezier_segments(all_ctrl)
         if pixel_len > 0.0:
             return clip_points_to_length(raw_pts, pixel_len)

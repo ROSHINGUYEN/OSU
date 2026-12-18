@@ -102,7 +102,7 @@ def find_osu_window_region() -> Optional[Tuple[int, int, int, int]]:
     Auto-detect active osu! game window client region on Windows using pure Win32 API.
     Returns (left, top, right, bottom) in screen coordinates or None.
     Rejects minimized windows (IsIconic) and invalid negative coordinates (-32000).
-    Auto-restores minimized windows (SW_RESTORE) if game was minimized.
+    This lookup never restores or activates a window.
     """
     try:
         import ctypes
@@ -126,10 +126,7 @@ def find_osu_window_region() -> Optional[Tuple[int, int, int, int]]:
             wp.length = ctypes.sizeof(WINDOWPLACEMENT)
             ctypes.windll.user32.GetWindowPlacement(hwnd, ctypes.byref(wp))
             if wp.showCmd == 2 or ctypes.windll.user32.IsIconic(hwnd):
-                # Window is minimized! Auto-restore so capture and coordinates are valid
-                ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-                import time
-                time.sleep(0.05)
+                return None
 
             rect = ctypes.wintypes.RECT()
             ctypes.windll.user32.GetClientRect(hwnd, ctypes.byref(rect))

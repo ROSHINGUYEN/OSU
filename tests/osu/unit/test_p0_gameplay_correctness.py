@@ -705,9 +705,10 @@ def test_memory_mode_normalization_and_api_autotune(tmp_path, monkeypatch):
         "duration_s": 60.0,
     })
     prof = mem.get_beatmap_profile(777001, mode="standard")
-    assert prof is not None and prof["mode"] == "standard"
+    assert prof is None  # Unverified legacy records cannot train the player's profile.
     hist = mem.get_history(beatmap_id=777001)
     assert len(hist) == 1 and hist[0]["timing_errors"] == [3.8, 4.2, 4.0]
+    assert hist[0]["mode"] == "standard" and hist[0]["verified"] is False
 
     # 3. REST API /api/osu/memory and autotune commands
     client = TestClient(fastapi_app)

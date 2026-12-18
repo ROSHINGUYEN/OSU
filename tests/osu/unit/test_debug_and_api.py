@@ -142,11 +142,15 @@ def test_osu_api_endpoints():
     assert r_view.status_code == 200
     assert "text/html" in r_view.headers.get("content-type", "")
     assert "pov-image" in r_view.text
-    assert "SHIORI AI — ĐỒNG HÀNH OSU! ZERO-LATENCY" in r_view.text
+    assert "SHIORI AI — ĐỒNG HÀNH OSU!" in r_view.text
+    assert 'id="data-status"' in r_view.text
+    assert 'id="command-status"' in r_view.text
+    assert "ZERO-LATENCY" not in r_view.text.upper()
+    assert "0ms" not in r_view.text.lower()
 
 
 def test_shiori_vision_gui_retired():
-    """Verify that obsolete Tkinter vision monitor GUI was cleanly removed in favor of 0ms memory gameplay."""
+    """Verify that obsolete Tkinter vision monitor GUI was cleanly removed in favor of the Tosu dashboard."""
     from pathlib import Path
     gui_file = Path(__file__).resolve().parent.parent.parent.parent / "scripts" / "shiori_vision_gui.py"
     assert not gui_file.exists()

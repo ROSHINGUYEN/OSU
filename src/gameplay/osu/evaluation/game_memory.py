@@ -8,6 +8,8 @@ difficulty anticipation, and companion reflection commentary) for future plays.
 
 import datetime
 import json
+import math
+from collections import deque
 import logging
 import os
 import threading
@@ -318,16 +320,52 @@ class OsuGameMemory:
         with self._lock:
             return dict(self._load_skills())
 
-    def log_session(self, record: Dict[str, Any]) -> None:
+    @staticmethod
+    def _is_observed(record: Dict[str, Any]) -> bool:
+        """Only explicit, internally consistent human observations may update a profile."""
+        hits = record.get("hits")
+        errors = record.get("timing_errors")
+        if not (
+            record.get("schema_version") == 2 and record.get("verified") is True
+            and record.get("source") == record.get("provenance") == "observed"
+            and record.get("result") in ("pass", "fail")
+            and record.get("mode") in ("standard", "taiko", "catch", "mania")
+            and isinstance(record.get("session_id"), str)
+            and record["session_id"].strip() not in ("", "session_unknown")
+            and isinstance(hits, dict) and isinstance(errors, list) and errors
+        ):
+            return False
+        if not all(type(n) is int and n >= 0 for n in hits.values()):
+            return False
+        judged = sum(hits.get(key, 0) for key in ("300", "100", "50", "max"))
+        accuracy = record.get("accuracy")
+        return (
+            type(accuracy) in (int, float) and 0 <= accuracy <= 100
+            and 0 < len(errors) <= judged
+            and all(type(x) in (int, float) and math.isfinite(x) for x in errors)
+        )
+
+    def log_session(self, record: Dict[str, Any]) -> bool:
         """
         Record a gameplay session (pass, fail, quit) to persistent memory JSONL.
         """
         now_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
         raw_mode = str(record.get("mode") or "standard").lower()
         norm_mode = "standard" if raw_mode in ("unknown", "none", "") else raw_mode
-        prev_prof = self.get_beatmap_profile(int(record.get("beatmap_id") or 0), str(record.get("beatmap_title") or ""), norm_mode)
-        prev_best_acc = float(prev_prof.get("best_accuracy", 0.0)) if prev_prof else 0.0
+        observed = self._is_observed(record)
+        errors = [float(x) for x in record.get("timing_errors") or []
+                  if type(x) in (int, float) and math.isfinite(x)]
+        mean = sum(errors) / len(errors) if errors else float(record.get("avg_timing_error_ms") or 0.0)
+        variance = (sum((x - mean) ** 2 for x in errors) / (len(errors) - 1)
+                    if len(errors) > 1 else float(record.get("timing_error_variance") or 0.0))
         entry = {
+            "schema_version": 2,
+            "verified": observed,
+            "source": str(record.get("source") or record.get("provenance") or "unknown"),
+            "map_hash": record.get("map_hash"),
+            "mods": record.get("mods"),
+            "rate": record.get("rate"),
+            "game_version": record.get("game_version"),
             "timestamp": record.get("timestamp") or now_iso,
             "session_id": record.get("session_id", "session_unknown"),
             "beatmap_id": int(record.get("beatmap_id") or 0),
@@ -341,9 +379,9 @@ class OsuGameMemory:
             "max_combo": int(record.get("max_combo") or 0),
             "miss_count": int(record.get("miss_count") or 0),
             "hits": dict(record.get("hits") or {}),
-            "avg_timing_error_ms": round(float(record.get("avg_timing_error_ms") or 0.0), 2),
-            "timing_error_variance": round(float(record.get("timing_error_variance") or 0.0), 2),
-            "timing_errors": [round(float(x), 2) for x in list(record.get("timing_errors") or [])[-64:]],
+            "avg_timing_error_ms": mean,
+            "timing_error_variance": variance,
+            "timing_errors": errors,
             "provenance": str(record.get("provenance") or "unknown"),
             "failure_reason": str(record.get("failure_reason") or "normal_exit"),
             "duration_s": round(float(record.get("duration_s") or 0.0), 2),
@@ -351,7 +389,8 @@ class OsuGameMemory:
             "diagnostics": record.get("diagnostics"),
         }
 
-        # 1. Closed-loop autonomous diagnosis & adaptive policy fine-tuning
+        # Compute diagnostics before writing, but only apply learning after persistence.
+        is_valid_run = False
         if not entry["diagnostics"]:
             try:
                 from src.gameplay.osu.evaluation.diagnostics import diagnostics_engine
@@ -359,26 +398,39 @@ class OsuGameMemory:
 
                 diag_report = diagnostics_engine.diagnose_session(entry)
                 entry["diagnostics"] = diag_report.to_dict()
-                total_hits_val = sum(entry["hits"].values()) if entry["hits"] else (entry["combo"] + entry["miss_count"])
-                is_valid_run = entry["result"] != "quit" and (total_hits_val >= 5 or entry["duration_s"] >= 5.0 or not entry["hits"])
-                if is_valid_run:
-                    if prev_best_acc > 0.0 and entry["result"] == "pass":
-                        adaptive_policy.check_and_rollback_regression(entry["accuracy"], prev_best_acc)
-                    adaptive_policy.update_from_diagnosis(diag_report, session_metrics=entry)
+                is_valid_run = observed and sum(entry["hits"].values()) >= 5
             except Exception as diag_err:
                 logger.debug(f"Failed to auto-diagnose session: {diag_err}")
 
         with self._lock:
             try:
-                line = json.dumps(entry, ensure_ascii=False) + "\n"
+                line = json.dumps(entry, ensure_ascii=False, allow_nan=False) + "\n"
                 with open(self.memory_file, "a", encoding="utf-8") as f:
                     f.write(line)
+            except (OSError, ValueError, TypeError) as e:
+                logger.warning(f"Failed to write game memory: {e}")
+                return False
+
+            if not observed:
+                return True
+
+            try:
+                if is_valid_run:
+                    prev_prof = self.get_beatmap_profile(entry["beatmap_id"], entry["beatmap_title"], norm_mode)
+                    prev_best_acc = float(prev_prof.get("best_accuracy", 0.0)) if prev_prof else 0.0
+                    if prev_best_acc > 0.0 and entry["result"] == "pass":
+                        adaptive_policy.check_and_rollback_regression(entry["accuracy"], prev_best_acc)
+                    adaptive_policy.update_from_diagnosis(diag_report, session_metrics=entry)
+            except Exception as e:
+                logger.warning(f"Session saved, but adaptive policy update failed: {e}")
+
+            try:
                 logger.info(
                     f"Logged game memory for '{entry['beatmap_title']}' ({entry['mode']}) -> "
                     f"Result: {entry['result'].upper()} | Acc: {entry['accuracy']}% | MaxCombo: {entry['max_combo']}x"
                 )
                 # Auto-train Bayesian Kalman model with this new session result
-                self.update_beatmap_profile_kalman(record)
+                self.update_beatmap_profile_kalman({**record, **entry})
 
                 # Record Level C skill performance if mechanic archetype is present
                 archetype = record.get("archetype") or ("stream_speed" if record.get("is_stream_heavy") else "jump_aim")
@@ -387,18 +439,25 @@ class OsuGameMemory:
                     "avg_timing_error_ms": entry["avg_timing_error_ms"],
                 })
             except Exception as e:
-                logger.warning(f"Failed to write game memory to {self.memory_file}: {e}")
+                logger.warning(f"Session saved, but profile update failed: {e}")
+            return True
+
+    def get_observed_history(self, limit: int = 100) -> List[Dict[str, Any]]:
+        """Newest first, excluding simulations, automated input, incomplete and legacy records."""
+        return self.get_history(limit=limit, observed_only=True)
 
     def get_history(
         self,
         beatmap_id: Optional[int] = None,
         mode: Optional[str] = None,
         limit: int = 50,
+        *,
+        observed_only: bool = False,
     ) -> List[Dict[str, Any]]:
         """Retrieve past gameplay records matching beatmap_id or mode, newest first."""
-        records: List[Dict[str, Any]] = []
-        if not self.memory_file.exists():
-            return records
+        if limit <= 0 or not self.memory_file.exists():
+            return []
+        records = deque(maxlen=limit)
 
         with self._lock:
             try:
@@ -409,6 +468,8 @@ class OsuGameMemory:
                             continue
                         try:
                             rec = json.loads(line)
+                            if not isinstance(rec, dict) or (observed_only and not self._is_observed(rec)):
+                                continue
                             if beatmap_id is not None and beatmap_id > 0:
                                 if rec.get("beatmap_id") != beatmap_id:
                                     continue
@@ -421,8 +482,7 @@ class OsuGameMemory:
             except Exception as e:
                 logger.warning(f"Failed to read game memory from {self.memory_file}: {e}")
 
-        records.reverse()  # Newest first
-        return records[:limit]
+        return list(reversed(records))
 
     def analyze_performance(
         self,
@@ -432,7 +492,7 @@ class OsuGameMemory:
         """
         Analyze recent historical attempts to determine timing trends and self-tuning recommendations.
         """
-        history = self.get_history(beatmap_id=beatmap_id, mode=mode, limit=15)
+        history = self.get_history(beatmap_id=beatmap_id, mode=mode, limit=15, observed_only=True)
         if not history:
             return {
                 "total_runs": 0,

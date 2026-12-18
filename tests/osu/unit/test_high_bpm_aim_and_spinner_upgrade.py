@@ -164,8 +164,8 @@ def test_cs55_jump_aim_landing_lead_and_immediate_departure():
     """
     brain = StandardBrain(cs=5.5)
     # Circle 1 at 1000ms, Circle 2 at 1166ms (1/2 beat jump, 166ms gap, 250px distance)
-    c1 = WorldObject("c1", HitCircle(x=100.0, y=100.0, time_ms=1000.0, hit_type=1))
-    c2 = WorldObject("c2", HitCircle(x=350.0, y=100.0, time_ms=1166.0, hit_type=1))
+    c1 = WorldObject("c1", HitCircle(cs=5.5, x=100.0, y=100.0, time_ms=1000.0, hit_type=1))
+    c2 = WorldObject("c2", HitCircle(cs=5.5, x=350.0, y=100.0, time_ms=1166.0, hit_type=1))
 
     anchor_ns = 1_000_000_000_000
     intents = brain.plan_actions(

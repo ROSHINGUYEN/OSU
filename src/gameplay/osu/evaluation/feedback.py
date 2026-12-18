@@ -4,6 +4,7 @@ Correlates action executions with gameplay outcomes, tracks observation provenan
 and drives adaptive timing calibration and game memory updates.
 """
 
+import math
 from enum import Enum
 from typing import List
 
@@ -37,6 +38,7 @@ class FeedbackEvaluator:
     def __init__(self, world_mgr: WorldStateManager = world_state_manager):
         self._world_mgr = world_mgr
         self.metrics = GameplayMetrics()
+        self.actions_submitted = 0
         self.calibrator = timing_calibrator
         self.provenance: ObservationSource = ObservationSource.UNKNOWN
         self.verified_timing_errors_ms: List[float] = []
@@ -54,6 +56,8 @@ class FeedbackEvaluator:
         if not hit_errors:
             return
 
+        if self.provenance not in (ObservationSource.UNKNOWN, source):
+            raise ValueError("Separate sessions are required for distinct timing sources")
         self.provenance = source
 
         # Handle song restart / array reset
@@ -63,10 +67,13 @@ class FeedbackEvaluator:
         new_errors = hit_errors[self._last_seen_tosu_error_count:]
         if new_errors:
             for err in new_errors:
+                if type(err) not in (float, int) or not math.isfinite(err):
+                    continue
                 self.metrics.timing_errors_ms.append(float(err))
                 if len(self.metrics.timing_errors_ms) > 500:
                     self.metrics.timing_errors_ms.pop(0)
-                self.verified_timing_errors_ms.append(float(err))
+                if source == ObservationSource.OBSERVED:
+                    self.verified_timing_errors_ms.append(float(err))
             self._last_seen_tosu_error_count = len(hit_errors)
             self._sync_to_store()
 
@@ -83,14 +90,15 @@ class FeedbackEvaluator:
         Evaluates a hit timing delta, updates metrics and adaptive calibration.
         Returns result string ('300', '100', '50', 'miss').
         """
-        if self.provenance == ObservationSource.UNKNOWN:
-            self.provenance = source
+        if self.provenance not in (ObservationSource.UNKNOWN, source):
+            raise ValueError("Separate sessions are required for distinct timing sources")
+        self.provenance = source
 
         result = HitWindowModel.evaluate_timing_error(delta_ms, od, mode)
         self.metrics.record_result(result, delta_ms)
 
         # Feed error to adaptive calibration on valid hits
-        if result in ("300", "100"):
+        if source == ObservationSource.OBSERVED and result in ("300", "100"):
             timing_calibrator.record_hit_sample(delta_ms, confidence)
 
         # Update world object lifecycle
@@ -117,9 +125,14 @@ class FeedbackEvaluator:
 
     def reset(self) -> None:
         self.metrics.reset()
+        self.actions_submitted = 0
         self.provenance = ObservationSource.UNKNOWN
         self.verified_timing_errors_ms.clear()
         self._last_seen_tosu_error_count = 0
+        self._sync_to_store()
+
+    def record_dispatch(self) -> None:
+        self.actions_submitted += 1
         self._sync_to_store()
 
     def _sync_to_store(self) -> None:
@@ -134,7 +147,7 @@ class FeedbackEvaluator:
                 },
                 max_combo=self.metrics.max_combo,
                 unstable_rate=self.metrics.unstable_rate,
-                actions_submitted=curr.actions_submitted + 1,
+                actions_submitted=self.actions_submitted,
                 stale_actions_rejected=curr.stale_actions_rejected,
                 updated_at_ns=clock.now_ns(),
             ),

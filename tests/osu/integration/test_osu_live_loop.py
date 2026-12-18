@@ -57,7 +57,8 @@ def test_osu_live2d_emotions_and_thought_logging():
     assert app._current_emotion == "surprised"
     assert "lỡ mất một nhịp" in app._last_thought
 
-    # 5. On Stop
+    # 5. A completed song has an explicit result, independent of combo.
+    app._reported_pass = True
     app.stop()
     assert app._current_emotion == "happy"
     assert "vừa xong" in app._last_thought
@@ -88,27 +89,24 @@ def test_machine_learning_adaptive_offset_learning_loop():
 
     from src.gameplay.osu.core.state_store import GameMode
     # Start session
-    app.start(session_id="test_ml_loop", mode_override=GameMode.STANDARD)
+    app.start(session_id="test_ml_loop", mode_override=GameMode.STANDARD, run_background_thread=False)
     try:
-        from src.gameplay.osu.core.clock import clock
         from src.gameplay.osu.input.action_model import ActionIntent, ActionType
 
-        real_now = clock.now_ns()
-        target_time_ns = real_now - 10_000_000  # 10ms late
+        # Set an explicit gameplay target, independent of the dispatch deadline.
+        app.step(simulated_time_ms=990.0)
+        target_time_ns = app._timeline_anchor_ns + 1_000_000_000
         act = ActionIntent(
             action_id="act_obj_ml_test_100",
             action_type=ActionType.KEY_TAP,
+            target_time_ms=1000.0,
             execute_at_ns=target_time_ns,
-            deadline_ns=real_now + 100_000_000,
+            deadline_ns=target_time_ns + 100_000_000,
             key="z",
         )
         app.queue.push(act)
-
-        # Allow background session worker loop to pop and execute action
-        for _ in range(30):
-            if app.feedback.metrics.current_combo >= 1:
-                break
-            time.sleep(0.01)
+        app.step(simulated_time_ms=1010.0)
+        assert app.feedback.metrics.timing_errors_ms[-1] == 10.0
 
         # Verify action was dispatched and machine learning calibrator updated
         assert app.feedback.metrics.current_combo >= 1

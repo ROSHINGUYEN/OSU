@@ -6,6 +6,7 @@ Single point of contact for OS input execution, state tracking, and stuck-key pr
 import heapq
 import logging
 import threading
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from src.gameplay.osu.core.clock import clock
@@ -179,9 +180,14 @@ class CentralInputController:
                 and (self._active_slider_owner is None or self._active_slider_owner == action.target_id)
             ):
                 if not self._backend.move_cursor(int(action.x), int(action.y)):
-                    action.status = InputStateStatus.REJECTED
-                    return False
-                self._cursor_pos = (action.x, action.y)
+                    # If the human deliberately took over the cursor (Deadman's Switch),
+                    # allow the tap to proceed in hybrid mode without fighting their hand.
+                    human_override_until = getattr(self._backend, "_human_override_until_s", 0.0)
+                    if not (isinstance(human_override_until, (int, float)) and human_override_until > time.time()):
+                        action.status = InputStateStatus.REJECTED
+                        return False
+                else:
+                    self._cursor_pos = (action.x, action.y)
 
             if action.action_type == ActionType.MOUSE_MOVE:
                 # 1. Stale / invalidated target suppression:
